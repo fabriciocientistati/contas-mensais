@@ -6,22 +6,10 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace ContasMensais.API.Services;
 
-public class JwtTokenService
+public class JwtTokenService(AuthSettings authSettings)
 {
-    private readonly IConfiguration _configuration;
-
-    public JwtTokenService(IConfiguration configuration)
-    {
-        _configuration = configuration;
-    }
-
     public LoginResponseData CreateToken(Usuario usuario)
     {
-        var authSettings = _configuration.GetSection("AuthSettings").Get<AuthSettings>() ?? new AuthSettings();
-
-        if (string.IsNullOrWhiteSpace(authSettings.JwtSecret) || authSettings.JwtSecret.Length < 32)
-            throw new InvalidOperationException("AuthSettings__JwtSecret precisa ter pelo menos 32 caracteres.");
-
         var expiresAt = DateTime.UtcNow.AddMinutes(authSettings.JwtExpirationMinutes);
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(authSettings.JwtSecret));
         var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);

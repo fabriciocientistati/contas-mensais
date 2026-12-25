@@ -1,15 +1,22 @@
-version: '3.8'
-
+# Apenas para desenvolvimento local. Mesmo arquivo de dados que o Compose da raiz.
 services:
   contas-api:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: contas-api
+    build: .
     ports:
-      - "5000:5000"
+      - "127.0.0.1:5000:5000"
     volumes:
-      - ./data:/app/data  # Persistência do banco SQLite
+      - ./data:/app/data
     environment:
-      - ASPNETCORE_ENVIRONMENT=Development
-    restart: unless-stopped
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__DefaultConnection: "Data Source=/app/data/contas-v2.db"
+      Database__InitializeNew: ${Database__InitializeNew:-false}
+      AuthSettings__AdminEmail: ${AuthSettings__AdminEmail:-}
+      AuthSettings__AdminPassword: ${AuthSettings__AdminPassword:-}
+      AuthSettings__AccessAdminId: ${AuthSettings__AccessAdminId:-}
+      AuthSettings__LegacyOwnerId: ${AuthSettings__LegacyOwnerId:-}
+      EmailSettings__Enabled: ${EmailSettings__Enabled:-false}
+      EmailSettings__Remetente: ${EmailSettings__Remetente:-}
+      GmailSettings__ClientId: ${GmailSettings__ClientId:-}
+      GmailSettings__ClientSecret: ${GmailSettings__ClientSecret:-}
+      GmailSettings__RefreshToken: ${GmailSettings__RefreshToken:-}
+      AllowedOrigins__0: "http://127.0.0.1:5173"

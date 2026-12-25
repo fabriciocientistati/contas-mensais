@@ -1,0 +1,109 @@
+.mail-card .panel-head {
+  align-items: center;
+  padding-bottom: 12px;
+}
+.mail-preview {
+  display: block;
+  width: 100%;
+  height: min(56dvh, 510px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.mail-overview,
+.mail-address,
+.mail-last,
+.mail-code {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.mail-card,
+.mail-legacy {
+  overflow-wrap: anywhere;
+}
+.mail-overview {
+  justify-content: space-between;
+}
+.mail-overview > :first-child {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.mail-address {
+  gap: 5px 10px;
+  margin-bottom: 4px;
+}
+.mail-address span,
+.mail-last {
+  font-size: 0.8rem;
+}
+.mail-card .mail-status {
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--soft);
+}
+.mail-last,
+.mail-diagnostic {
+  border-top: 1px solid var(--line);
+  margin-top: 16px;
+  padding-top: 14px;
+}
+.mail-last {
+  align-items: flex-start;
+  flex-wrap: nowrap;
+  gap: 10px;
+}
+.mail-last p {
+  font-weight: 550;
+  margin: 3px 0;
+}
+.mail-last svg,
+.mail-diagnostic svg {
+  color: var(--accent);
+  margin-right: 4px;
+}
+.mail-failure {
+  color: var(--red);
+}
+.mail-verify {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  margin-top: 10px;
+}
+.mail-code {
+  align-items: flex-end;
+}
+.mail-code input[name='codigo'] {
+  letter-spacing: 0.24em;
+  font-variant-numeric: tabular-nums;
+  width: 160px;
+}
+.mail-diagnostic > p {
+  margin-top: 12px;
+  margin-bottom: 0;
+}
+.mail-legacy {
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--soft);
+}
+.mail-legacy .p-check input {
+  flex: none;
+}
+.mail-legacy .caption {
+  margin-left: 27px;
+}
+@media (max-width: 500px) {
+  .mail-code,
+  .mail-code .field,
+  .mail-code input[name='codigo'],
+  .mail-code .btn {
+    width: 100%;
+  }
+  .mail-card .panel-head .p-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+}

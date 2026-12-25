@@ -1,3 +1,3 @@
 /// <reference types="vite/client" />
-declare module 'virtual:pwa-register';
-declare module '*.css';
+declare module 'virtual:pwa-register'
+declare module '*.css'

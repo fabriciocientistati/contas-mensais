@@ -1,9 +1,7 @@
 namespace ContasMensais.API.Models;
 
-public class EmailSettings
+public sealed class EmailSettings
 {
-    public string Remetente { get; set; } = string.Empty;
-    public List<string> Destinatarios { get; set; } = new();
-    public string Senha { get; set; } = string.Empty;
-    public string TestToken { get; set; } = string.Empty;
+    public bool Enabled { get; init; }
+    public string Remetente { get; init; } = string.Empty;
 }

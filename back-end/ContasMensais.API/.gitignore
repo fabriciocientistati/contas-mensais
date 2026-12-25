@@ -16,5 +16,5 @@ secrets.json
 .vscode/
 .idea/
 
-# Docker
-.dockerignore
+# Diagnóstico local
+TestResults/
