@@ -1,0 +1,241 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using ContasMensais.API.DbContext;
+using ContasMensais.API.Finance;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+using static ContasMensais.API.Tests.ApiPrivadaFactory;
+
+namespace ContasMensais.API.Tests;
+
+public sealed class FinanceTests
+{
+    private static async Task<JsonElement> Read(Task<HttpResponseMessage> operation, HttpStatusCode? expected = null)
+    {
+        using var result = await operation;
+        if (expected is not null)
+        {
+            Assert.Equal(expected.Value, result.StatusCode);
+            return default;
+        }
+        result.EnsureSuccessStatusCode();
+        return await result.Content.ReadFromJsonAsync<JsonElement>();
+    }
+
+    private static Task<JsonElement> Post(HttpClient client, string route, object body, HttpStatusCode? status = null) =>
+        Read(client.PostAsJsonAsync(route, body), status);
+    private static string Period(DateOnly date) => $"ano={date.Year}&mes={date.Month}";
+    private static Task<JsonElement> Summary(HttpClient c, DateOnly date) =>
+        Read(c.GetAsync($"/financeiro/resumo?{Period(date)}"));
+    private static Task<JsonElement> Wallet(HttpClient c, long opening = 0, string name = "Banco") =>
+        Post(c, "/carteiras", new { name, kind = "banco", openingCents = opening, openingDate = "2023-01-01" });
+    private static DateOnly Today() => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(
+        DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("America/Cuiaba")));
+    private static Guid Id(JsonElement element) => element.GetProperty("id").GetGuid();
+    private static int Version(JsonElement element) => element.GetProperty("version").GetInt32();
+
+    [Fact]
+    public async Task SaldoProjecaoTransferenciaEEstornoSaoConciliaveisSemDuplicarReenvios()
+    {
+        await using var api = new ApiPrivadaFactory();
+        await api.InicializarAsync();
+        using var c = await api.EntrarAsync(Comum);
+        var today = Today();
+        var walletId = Id(await Wallet(c, 50_000));
+        var reserve = Id(await Wallet(c, 0, "Reserva"));
+        await Post(c, "/lancamentos", new
+        {
+            kind = "receita", description = "Salário", amountCents = 300_000,
+            dueDate = today, paidDate = today, walletId, requestId = Guid.NewGuid()
+        });
+        var expense = await Post(c, "/lancamentos", new
+        {
+            kind = "despesa", description = "Aluguel", amountCents = 100_000,
+            dueDate = today, walletId, requestId = Guid.NewGuid()
+        });
+        var route = $"/lancamentos/{Id(expense)}";
+        var pay = new { version = Version(expense), walletId, date = today, requestId = Guid.NewGuid() };
+        var paid = await Post(c, route + "/pagar", pay);
+        var replay = await Post(c, route + "/pagar", pay);
+        Assert.Equal(Version(paid), Version(replay));
+        await Post(c, route + "/pagar", pay with { requestId = Guid.NewGuid() }, HttpStatusCode.Conflict);
+        await Post(c, "/lancamentos", new
+        {
+            kind = "despesa", description = "A pagar", amountCents = 80_000,
+            dueDate = today, requestId = Guid.NewGuid()
+        });
+        var transfer = new { fromWalletId = walletId, toWalletId = reserve, amountCents = 30_000,
+            date = today, requestId = Guid.NewGuid() };
+        await Post(c, "/transferencias", transfer);
+        await Post(c, "/transferencias", transfer);
+        await Post(c, "/transferencias", transfer with { amountCents = 1 }, HttpStatusCode.Conflict);
+
+        var filtered = await Read(c.GetAsync($"/lancamentos?{Period(today)}&q=Aluguel&status=pago"));
+        Assert.Equal(1, filtered.GetProperty("total").GetInt32());
+        Assert.Equal(100_000, filtered.GetProperty("expenseCents").GetInt64());
+        var summary = await Summary(c, today);
+        Assert.Equal(250_000, summary.GetProperty("balanceCents").GetInt64());
+        Assert.Equal(170_000, summary.GetProperty("projectedCents").GetInt64());
+        Assert.Equal(300_000, summary.GetProperty("receivedCents").GetInt64());
+        Assert.Equal(100_000, summary.GetProperty("paidCents").GetInt64());
+        Assert.Equal(80_000, summary.GetProperty("payableCents").GetInt64());
+        var balances = summary.GetProperty("wallets").EnumerateArray().ToDictionary(Id, w => w.GetProperty("balanceCents").GetInt64());
+        Assert.Equal(220_000, balances[walletId]);
+        Assert.Equal(30_000, balances[reserve]);
+
+        await Post(c, route + "/estornar", new { version = Version(paid), requestId = Guid.NewGuid() });
+        var undone = await Summary(c, today);
+        Assert.Equal(350_000, undone.GetProperty("balanceCents").GetInt64());
+        Assert.Equal(170_000, undone.GetProperty("projectedCents").GetInt64());
+        Assert.Equal(0, undone.GetProperty("paidCents").GetInt64());
+        var history = await Read(c.GetAsync(route + "/historico"));
+        Assert.Equal(new[] { "criação", "pagamento", "estorno" },
+            history.EnumerateArray().Select(e => e.GetProperty("action").GetString()));
+    }
+
+    [Fact]
+    public async Task SemAssociacaoNemOAdministradorPodeVerOuUsarOsRegistrosDoOutro()
+    {
+        await using var api = new ApiPrivadaFactory();
+        await api.InicializarAsync();
+        using var a = await api.EntrarAsync(Dono);
+        using var b = await api.EntrarAsync(Gestor);
+        var walletId = Id(await Wallet(a, 55_000));
+        var other = Id(await Wallet(b));
+        var categoryId = Id(await Post(a, "/categorias", new { name = "Exclusiva", color = "#123456" }));
+        var data = new { kind = "despesa", description = "Isolada", dueDate = Today(), amountCents = 123,
+            ownerId = Dono, walletId, categoryId, requestId = Guid.NewGuid() };
+        var item = await Post(a, "/lancamentos", data);
+        var path = $"/lancamentos/{Id(item)}";
+        foreach (var suffix in new[] { "", "/historico", "/serie" })
+            await Read(b.GetAsync(path + suffix), HttpStatusCode.NotFound);
+        foreach (var suffix in new[] { "/pagar", "/estornar", "/cancelar" })
+            await Post(b, path + suffix, new { walletId, version = 1, requestId = Guid.NewGuid() }, HttpStatusCode.NotFound);
+        await Read(b.PutAsJsonAsync(path, data), HttpStatusCode.NotFound);
+        await Post(b, "/lancamentos", data with { walletId = other }, HttpStatusCode.NotFound);
+        await Post(b, "/lancamentos", new { data.kind, data.description, data.dueDate,
+            data.amountCents, data.walletId, data.requestId }, HttpStatusCode.NotFound);
+        await Post(b, "/transferencias", new { fromWalletId = other, toWalletId = walletId,
+            amountCents = 5, date = Today(), requestId = Guid.NewGuid() }, HttpStatusCode.NotFound);
+        await Read(b.PutAsJsonAsync($"/categorias/{categoryId}", new { name = "Outra", color = "#123456", version = 1 }),
+            HttpStatusCode.NotFound);
+        var list = await Read(b.GetAsync($"/lancamentos?{Period(Today())}&q=Isolada&ownerId={Dono}"));
+        Assert.Equal(0, list.GetProperty("total").GetInt32());
+        var summary = await Summary(b, Today());
+        Assert.Equal(0, summary.GetProperty("balanceCents").GetInt64());
+        Assert.Equal(0, summary.GetProperty("payableCents").GetInt64());
+        Assert.DoesNotContain("Isolada", summary.GetRawText());
+        b.DefaultRequestHeaders.Add("X-Espaco", Dono.ToString());
+        await Read(b.GetAsync(path), HttpStatusCode.Forbidden);
+
+        using var scope = api.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        db.Set<Entry>().Add(new Entry { OwnerId = Gestor, Kind = "receita", Description = "Relacionamento inválido",
+            DueDate = Today(), AmountCents = 5, WalletId = other, CategoryId = categoryId });
+        await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+    }
+
+    [Fact]
+    public async Task ParcelasHomonimasMantemContratoCentavosEDiaAncoraSemRecriarLiquidadas()
+    {
+        await using var api = new ApiPrivadaFactory();
+        await api.InicializarAsync();
+        using var c = await api.EntrarAsync(Comum);
+        var walletId = Id(await Wallet(c));
+        var data = new { description = "Notebook", kind = "despesa", dueDate = "2024-01-31",
+            amountCents = 120_000, seriesKind = "parcelada", count = 12, requestId = Guid.NewGuid() };
+        var one = await Post(c, "/lancamentos", data);
+        var repeated = await Post(c, "/lancamentos", data);
+        Assert.Equal(Id(one), Id(repeated));
+        var two = await Post(c, "/lancamentos", data with { amountCents = 10_000, count = 3, requestId = Guid.NewGuid() });
+        var series = one.GetProperty("seriesId").GetGuid();
+        Assert.NotEqual(series, two.GetProperty("seriesId").GetGuid());
+        var money = new List<long>();
+        var contract = new List<JsonElement>();
+        for (var month = 1; month <= 12; month++)
+        {
+            var result = await Read(c.GetAsync($"/lancamentos?ano=2024&mes={month}"));
+            foreach (var item in result.GetProperty("items").EnumerateArray())
+            {
+                Assert.Equal(new DateOnly(2024, month, DateTime.DaysInMonth(2024, month)).ToString("yyyy-MM-dd"),
+                    item.GetProperty("dueDate").GetString());
+                if (item.GetProperty("seriesId").GetGuid() == series) contract.Add(item);
+                else money.Add(item.GetProperty("amountCents").GetInt64());
+            }
+        }
+        Assert.Equal(new long[] { 3334, 3333, 3333 }, money);
+        Assert.Equal(120_000, contract.Sum(e => e.GetProperty("amountCents").GetInt64()));
+        Assert.All(contract, e => Assert.Equal(10_000, e.GetProperty("amountCents").GetInt64()));
+        await Read(c.PutAsJsonAsync($"/lancamentos/{Id(contract[1])}", new
+        {
+            kind = "despesa", description = "Notebook novo", amountCents = 10_000, dueDate = "2024-02-29",
+            version = 1, scope = "future", requestId = Guid.NewGuid()
+        }));
+        var march = await Read(c.GetAsync($"/lancamentos/{Id(contract[2])}"));
+        Assert.Equal("2024-03-31", march.GetProperty("dueDate").GetString());
+        var paid = await Post(c, $"/lancamentos/{Id(contract[6])}/pagar",
+            new { version = 2, walletId, date = "2024-07-31", requestId = Guid.NewGuid() });
+        var preview = await Read(c.GetAsync($"/lancamentos/{Id(contract[4])}/serie"));
+        Assert.Equal(7, preview.GetProperty("futureCount").GetInt32());
+        Assert.Equal(110_000, preview.GetProperty("remainingCents").GetInt64());
+        var update = new { kind = "despesa", description = "Notebook A", amountCents = 10_000, dueDate = "2024-05-31",
+            version = 2, scope = "future", requestId = Guid.NewGuid() };
+        await Read(c.PutAsJsonAsync($"/lancamentos/{Id(contract[4])}", update));
+        await Read(c.PutAsJsonAsync($"/lancamentos/{Id(contract[4])}", update with { requestId = Guid.NewGuid() }),
+            HttpStatusCode.Conflict);
+        Assert.Equal(Version(paid), Version(await Read(c.GetAsync($"/lancamentos/{Id(paid)}"))));
+        Assert.Equal("Notebook", (await Read(c.GetAsync($"/lancamentos/{Id(two)}"))).GetProperty("description").GetString());
+        var annual = (await Summary(c, new DateOnly(2024, 1, 1))).GetProperty("annual");
+        Assert.Equal(130_000, annual.EnumerateArray().Sum(x => x.GetProperty("expenseCents").GetInt64()));
+    }
+
+    [Fact]
+    public async Task SaldoNegativoIndependeDaOrdemDasConsultasEPendenciasEntramUmaUnicaVez()
+    {
+        await using var api = new ApiPrivadaFactory();
+        await api.InicializarAsync();
+        using var c = await api.EntrarAsync(Comum);
+        await Wallet(c, -20_000);
+        var today = Today();
+        foreach (var month in new[] { 2, 1, 2, 3, 0 })
+        {
+            var summary = await Summary(c, today.AddMonths(month));
+            Assert.Equal(-20_000, summary.GetProperty("projectedCents").GetInt64());
+            Assert.Equal(0, summary.GetProperty("receivedCents").GetInt64());
+        }
+        using var scope = api.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.Empty(db.Set<Entry>());
+        await Post(c, "/lancamentos", new { description = "Vencida", kind = "despesa", amountCents = 500,
+            dueDate = today.AddMonths(-1), requestId = Guid.NewGuid() });
+        var current = await Summary(c, today);
+        Assert.Equal(-20_500, current.GetProperty("projectedCents").GetInt64());
+        Assert.Equal(500, current.GetProperty("overdueCents").GetInt64());
+        Assert.Equal(0, current.GetProperty("payableCents").GetInt64());
+    }
+
+    [Fact]
+    public async Task RecorrenciaSemFimPodeSerAmpliadaUmaVezETerminadaPreservandoOPassado()
+    {
+        await using var api = new ApiPrivadaFactory();
+        await api.InicializarAsync();
+        using var c = await api.EntrarAsync(Comum);
+        var start = new DateOnly(Today().Year, 12, 31);
+        var first = await Post(c, "/lancamentos", new { description = "Mensal", kind = "despesa", amountCents = 500,
+            dueDate = start, seriesKind = "recorrente", requestId = Guid.NewGuid() });
+        var request = new { through = start.AddYears(2), requestId = Guid.NewGuid() };
+        var generated = await Post(c, "/recorrencias/gerar", request);
+        Assert.Equal(12, generated.GetProperty("generated").GetInt32());
+        var repeated = await Post(c, "/recorrencias/gerar", request with { requestId = Guid.NewGuid() });
+        Assert.Equal(0, repeated.GetProperty("generated").GetInt32());
+        var february = await Read(c.GetAsync($"/lancamentos?{Period(start.AddMonths(2))}"));
+        var item = Assert.Single(february.GetProperty("items").EnumerateArray());
+        await Post(c, $"/lancamentos/{Id(item)}/cancelar", new { version = 1, scope = "future", requestId = Guid.NewGuid() });
+        var future = await Post(c, "/recorrencias/gerar", request with { through = start.AddYears(3), requestId = Guid.NewGuid() });
+        Assert.Equal(0, future.GetProperty("generated").GetInt32());
+        var preview = await Read(c.GetAsync($"/lancamentos/{Id(first)}/serie"));
+        Assert.Equal(2, preview.GetProperty("pendingCount").GetInt32());
+    }
+}

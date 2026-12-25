@@ -1,207 +1,548 @@
-import { toast } from 'react-toastify';
-import { addToQueue } from '../utils/offlineQueue';
-import { useEffect, useState } from 'react';
-import api from '../services/api';
-import type { Conta } from '../types/Conta';
-import { handleApiError } from '../utils/handleApiError';
-import { formatCurrency, formatCurrencyInput, parseCurrencyInput } from '../utils/currency';
-
-interface Props {
-  ano: number;
-  mes: number;
-  contaParaEditar?: Conta | null;
-  onContasSalvas: (contas: Conta[]) => void;
+import { useEffect, useState, type FormEvent } from 'react'
+import {
+  ArrowUpRight,
+  ArrowDownLeft,
+  Check,
+  Pencil,
+  Ban,
+  Undo2,
+  CalendarDays,
+  CreditCard,
+} from 'lucide-react'
+import api from '../services/api'
+import {
+  brl,
+  dateLabel,
+  errorMessage,
+  moneyText,
+  moneyToCents,
+  statusLabel,
+  ym,
+  type Nature,
+  type ViewProps,
+  type Entry,
+} from '../finance'
+import { Modal, Loading } from '../ui'
+import { notify } from '../utils/notify'
+type Mode = 'new' | 'view' | 'edit' | 'pagar' | 'estornar' | 'cancelar'
+type History = {
+  actorName?: string
+  action: string
+  date: string
+  description: string
+  amountCents: number
+  deltaCents: number
+  version: number
+  recordedAt: string
 }
-
-const hoje = new Date();
-const dia = String(hoje.getDate()).padStart(2, '0');
-const mesAtual = String(hoje.getMonth() + 1).padStart(2, '0');
-const anoAtual = hoje.getFullYear();
-const dataFormatada = `${anoAtual}-${mesAtual}-${dia}`;
-
-const FormularioNovaConta = ({ ano, mes, contaParaEditar, onContasSalvas }: Props) => {
-  const [nome, setNome] = useState('');
-  const [dataVencimento, setDataVencimento] = useState(dataFormatada);
-  const [valorParcela, setValorParcela] = useState('');
-  const [quantidadeParcelas, setQuantidadeParcelas] = useState('1');
-  const [errors, setErrors] = useState<Record<string, string[]>>({});
-  const valorParcelaNumerico = parseCurrencyInput(valorParcela);
-  const quantidadeParcelasNumerico = parseInt(quantidadeParcelas);
-  const parcelasNumero = Number.parseInt(quantidadeParcelas, 10);
-  const parcelasAtual = Number.isFinite(parcelasNumero) ? parcelasNumero : 1;
-  const maxParcelas = 60;
-
+type Series = {
+  remainingCents: number
+  pendingCount: number
+  paidCount: number
+  futureCount: number
+  lastDueDate: string
+}
+type Props = ViewProps & {
+  entry?: Entry
+  quick?: boolean
+  onClose: () => void
+  cards: () => void
+  newWallet: () => void
+}
+export default function FormularioNovaConta({
+  entry: e,
+  quick,
+  onClose,
+  cards,
+  newWallet,
+  summary: s,
+  year,
+  month,
+  readOnly,
+  refresh,
+}: Props) {
+  const [mode, setMode] = useState<Mode>(e ? (quick ? 'pagar' : 'view') : 'new')
+  const [kind, setKind] = useState<Nature>(e?.kind ?? 'despesa')
+  const [series, setSeries] = useState<Series>()
+  const [history, setHistory] = useState<History[]>()
+  const [amount, setAmount] = useState(e ? moneyText(e.amountCents) : '')
+  const [repeat, setRepeat] = useState('')
+  const [paid, setPaid] = useState(false)
+  const [count, setCount] = useState(2)
+  const [scope, setScope] = useState('one')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID())
+  const [conflict, setConflict] = useState(false)
+  const period = ym(year, month)
+  const [due, setDue] = useState(e?.dueDate ?? (s.today.startsWith(period) ? s.today : period + '-01'))
   useEffect(() => {
-    if (contaParaEditar) {
-      setNome(contaParaEditar.nome);
-      setDataVencimento(contaParaEditar.dataVencimento.split('T')[0]);
-      setValorParcela(formatCurrency(contaParaEditar.valorParcela));
-      setQuantidadeParcelas(contaParaEditar.totalParcelas?.toString() ?? contaParaEditar.quantidadeParcelas.toString());
-      setErrors({});
+    if (!e) return
+    let active = true
+    Promise.all([
+      api.get<History[]>('/lancamentos/' + e.id + '/historico'),
+      api.get<Series>('/lancamentos/' + e.id + '/serie'),
+    ])
+      .then(([h, p]) => {
+        if (active) {
+          setHistory(h.data)
+          setSeries(p.data)
+        }
+      })
+      .catch((err) => {
+        if (active) setError(errorMessage(err))
+      })
+    return () => {
+      active = false
     }
-  }, [contaParaEditar]);
-
-  const salvar = async () => {
-  if (
-    !valorParcela.trim()
-    || !Number.isFinite(valorParcelaNumerico)
-    || valorParcelaNumerico <= 0
-    || !Number.isFinite(quantidadeParcelasNumerico)
-    || quantidadeParcelasNumerico < 1
-  ) {
-    toast.error('Valor da parcela e quantidade de parcelas devem ser números válidos.');
-    return;
+  }, [e])
+  const money = moneyToCents(amount)
+  const income = kind === 'receita'
+  const form = mode === 'new' || mode === 'edit'
+  const pay = mode === 'pagar'
+  const cancel = mode === 'cancelar'
+  const split = repeat === 'parcelada'
+  const title = {
+    new: 'Novo lançamento',
+    view: 'Detalhes do lançamento',
+    edit: 'Editar lançamento',
+    pagar: income ? 'Confirmar recebimento' : 'Confirmar pagamento',
+    estornar: income ? 'Desfazer recebimento' : 'Desfazer pagamento',
+    cancelar: 'Cancelar lançamento',
+  }[mode]
+  function go(next: Mode) {
+    setError('')
+    setScope('one')
+    setMode(next)
+    setRequestId(crypto.randomUUID())
   }
-
-  const payload = {
-    nome,
-    ano,
-    mes,
-    paga: contaParaEditar?.paga ?? false,
-    dataVencimento,
-    valorParcela: valorParcelaNumerico,
-    quantidadeParcelas: quantidadeParcelasNumerico,
-  };
-
-  try {
-    if (navigator.onLine) {
-      if (contaParaEditar) {
-        const res = await api.put<Conta>(`/contas/${contaParaEditar.id}`, payload);
-        onContasSalvas([res.data]);
-      } else {
-        const res = await api.post<Conta[]>('/contas', payload);
-        onContasSalvas(res.data);
-      }
-
-      toast.success(
-        contaParaEditar
-          ? 'Conta atualizada com sucesso!'
-          : 'Conta(s) adicionada(s) com sucesso!'
-      );
-    } else {
-      addToQueue({
-        method: contaParaEditar ? 'PUT' : 'POST',
-        url: contaParaEditar ? `/contas/${contaParaEditar.id}` : '/contas',
-        data: payload
-      });
-
-      toast.success('Conta salva offline. Será sincronizada ao voltar à internet.');
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy || readOnly) return
+    const data = new FormData(event.currentTarget)
+    const base = { version: e?.version, scope, requestId }
+    const walletId = data.get('wallet') || null
+    if (form && (!Number.isFinite(money) || money < 1 || (split && money < count)))
+      return setError('Confira o valor. Cada lançamento deve ter pelo menos um centavo.')
+    setBusy(true)
+    setError('')
+    try {
+      if (form) {
+        const input = {
+          ...base,
+          description: data.get('description'),
+          kind,
+          amountCents: money,
+          dueDate: due,
+          competence: data.get('competence') || null,
+          walletId,
+          categoryId: data.get('category') || null,
+          paidDate: paid ? data.get('date') : null,
+          seriesKind: repeat || null,
+          count: split ? count : null,
+          endDate: data.get('end') || null,
+        }
+        if (e) await api.put('/lancamentos/' + e.id, input)
+        else await api.post('/lancamentos', input)
+      } else if (e)
+        await api.post('/lancamentos/' + e.id + '/' + mode, {
+          ...base,
+          walletId,
+          date: data.get('date') || null,
+        })
+      refresh()
+      onClose()
+      notify(
+        {
+          new: 'Lançamento criado.',
+          view: '',
+          edit: 'Lançamento atualizado.',
+          pagar: income ? 'Recebimento registrado.' : 'Pagamento registrado.',
+          estornar: 'Estorno registrado.',
+          cancelar: 'Lançamento cancelado.',
+        }[mode],
+      )
+    } catch (err) {
+      setError(errorMessage(err))
+      if ((err as { response?: { status: number } }).response?.status === 409) setConflict(true)
+    } finally {
+      setBusy(false)
     }
-
-    resetarFormulario();
-  } catch (err) {
-    handleApiError(err, setErrors);
   }
-};
-
-  const resetarFormulario = () => {
-    setNome('');
-    setDataVencimento(dataFormatada);
-    setValorParcela('');
-    setQuantidadeParcelas('1');
-    setErrors({});
-  };
-
-  const atualizarParcelas = (valor: string) => {
-    setQuantidadeParcelas(valor);
-    setErrors(prev => ({ ...prev, QuantidadeParcelas: [] }));
-  };
-
-  return (
-    <div className='formulario'>
-      <div className="campo">
-        <label htmlFor="conta-nome">Nome da conta</label>
-        <input
-          id="conta-nome"
-          className="campo-input"
-          type='text'
-          placeholder='Ex.: Energia, Internet...'
-          value={nome}
-          onChange={e => {
-            setNome(e.target.value);
-            setErrors(prev => ({ ...prev, Nome: [] }));
-          }}
-          style={{ borderColor: errors.Nome ? 'var(--danger)' : undefined }}
-          aria-invalid={Boolean(errors.Nome?.length)}
-        />
-        {errors.Nome?.map((msg, i) => (
-          <small key={i} className="campo-erro">{msg}</small>
+  const wallet = (
+    <label className="field">
+      Conta financeira
+      <select name="wallet" required={pay || paid} defaultValue={e?.walletId ?? s.wallets[0]?.id ?? ''}>
+        <option value="">Sem conta definida</option>
+        {s.wallets.map((w) => (
+          <option key={w.id} value={w.id}>
+            {w.name}
+          </option>
         ))}
-        <small className="campo-ajuda">Ex.: Energia, Internet, Cartao.</small>
-      </div>
-
-      <div className="campo">
-        <label htmlFor="conta-vencimento">Vencimento</label>
-        <input
-          id="conta-vencimento"
-          className="campo-input"
-          type='date'
-          value={dataVencimento}
-          onChange={e => {
-            setDataVencimento(e.target.value);
-            setErrors(prev => ({ ...prev, DataVencimento: [] }));
-          }}
-          style={{ borderColor: errors.DataVencimento ? 'var(--danger)' : undefined }}
-          aria-invalid={Boolean(errors.DataVencimento?.length)}
-        />
-        {errors.DataVencimento?.map((msg, i) => (
-          <small key={i} className="campo-erro">{msg}</small>
-        ))}
-        <small className="campo-ajuda">Data de vencimento da parcela.</small>
-      </div>
-
-      <div className="campos-linha">
-        <div className="campo">
-          <label htmlFor="conta-valor">Valor da parcela</label>
-          <input
-            id="conta-valor"
-            className="campo-input"
-            type='text'
-            placeholder='R$ 0,00'
-            value={valorParcela}
-            onChange={e => {
-              setValorParcela(formatCurrencyInput(e.target.value));
-              setErrors(prev => ({ ...prev, ValorParcela: [] }));
-            }}
-            inputMode='decimal'
-            style={{ borderColor: errors.ValorParcela ? 'var(--danger)' : undefined }}
-            aria-invalid={Boolean(errors.ValorParcela?.length)}
-          />
-          {errors.ValorParcela?.map((msg, i) => (
-            <small key={i} className="campo-erro">{msg}</small>
-          ))}
-          <small className="campo-ajuda">Valor de cada parcela.</small>
-        </div>
-
-        <div className="campo">
-          <label htmlFor="conta-parcelas">Quantidade de parcelas</label>
-          <div className="slider-wrap">
-            <input
-              id="conta-parcelas"
-              className="slider"
-              type="range"
-              min="1"
-              max={maxParcelas}
-              step="1"
-              value={parcelasAtual}
-              onChange={e => atualizarParcelas(e.target.value)}
-              aria-invalid={Boolean(errors.QuantidadeParcelas?.length)}
-            />
-            <div className="slider-value">{parcelasAtual}x</div>
-          </div>
-          {errors.QuantidadeParcelas?.map((msg, i) => (
-            <small key={i} className="campo-erro">{msg}</small>
-          ))}
-          <small className="campo-ajuda">Arraste para escolher. 1 = a vista.</small>
-        </div>
-      </div>
-
-      <button onClick={salvar}>
-        {contaParaEditar ? 'Salvar alteracoes' : 'Salvar'}
+      </select>
+    </label>
+  )
+  const paidDate = (
+    <label className="field">
+      Data do {income ? 'recebimento' : 'pagamento'}
+      <input name="date" type="date" required max={s.today} defaultValue={s.today} />
+    </label>
+  )
+  const noWallet = (
+    <div className="notice span2">
+      Você precisa de uma conta financeira para registrar a movimentação.{' '}
+      <button type="button" className="link" onClick={newWallet}>
+        Adicionar conta
       </button>
     </div>
-  );
-};
-
-export default FormularioNovaConta;
-
+  )
+  const scopeControl = e?.seriesId && (cancel || mode === 'edit') && (
+    <div className="span2 notice">
+      <label className="field">
+        Aplicar alteração a
+        <select value={scope} onChange={(ev) => setScope(ev.target.value)}>
+          <option value="one">Somente esta ocorrência</option>
+          <option value="future">Esta e as próximas em aberto</option>
+        </select>
+      </label>
+      {scope === 'future' && series && (
+        <p>
+          {series.futureCount}{' '}
+          {series.futureCount === 1 ? 'ocorrência em aberto já gerada' : 'ocorrências em aberto já geradas'}
+          {e.seriesKind === 'recorrente' ? ' e as repetições futuras' : ''}. Pagamentos e recebimentos
+          anteriores ficam preservados.
+        </p>
+      )}
+    </div>
+  )
+  return (
+    <Modal
+      title={title}
+      onClose={() => {
+        if (!busy) onClose()
+      }}
+    >
+      {e && !form && (
+        <div className="entry-summary">
+          <div>
+            <h3>{e.description}</h3>
+            <span className="caption">
+              {income ? 'Receita' : 'Despesa'} · {dateLabel(e.dueDate)} · {statusLabel(e, s.today)}
+            </span>
+          </div>
+          <strong className={income ? 'positive' : ''}>{brl(e.amountCents)}</strong>
+        </div>
+      )}
+      {mode === 'view' && e ? (
+        <>
+          <dl className="facts">
+            <dt>Categoria</dt>
+            <dd>{s.categories.find((c) => c.id === e.categoryId)?.name ?? 'Sem categoria'}</dd>
+            <dt>Conta financeira</dt>
+            <dd>{s.wallets.find((w) => w.id === (e.paidWalletId ?? e.walletId))?.name ?? 'Não definida'}</dd>
+            {e.paidDate && (
+              <>
+                <dt>{income ? 'Recebida em' : 'Paga em'}</dt>
+                <dd>{dateLabel(e.paidDate)}</dd>
+              </>
+            )}
+            {e.competence && (
+              <>
+                <dt>Competência</dt>
+                <dd>{dateLabel(e.competence)}</dd>
+              </>
+            )}
+            {e.installmentCount && (
+              <>
+                <dt>Parcela</dt>
+                <dd>
+                  {e.installment} de {e.installmentCount}
+                </dd>
+              </>
+            )}
+            {e.contractCents && (
+              <>
+                <dt>Valor contratado</dt>
+                <dd>{brl(e.contractCents)}</dd>
+              </>
+            )}
+            {(e.seriesId || e.purchaseId) && series && (
+              <>
+                <dt>
+                  {e.seriesKind === 'recorrente'
+                    ? 'Recorrências geradas em aberto'
+                    : 'Saldo pendente da compra'}
+                </dt>
+                <dd>{brl(series.remainingCents)}</dd>
+                <dt>Último vencimento gerado</dt>
+                <dd>{dateLabel(series.lastDueDate)}</dd>
+              </>
+            )}
+          </dl>
+          {error && <p className="error-text">{error}</p>}
+          {history ? (
+            <details>
+              <summary>Histórico ({history.length})</summary>
+              {history.map((h) => (
+                <div key={h.version} className="row">
+                  <span>
+                    {dateLabel(h.date)} · {h.action}
+                    <small>
+                      {h.actorName && h.actorName + ' · '}
+                      {h.description}
+                    </small>
+                  </span>
+                  <b>{brl(h.amountCents)}</b>
+                </div>
+              ))}
+            </details>
+          ) : (
+            !error && <Loading />
+          )}
+          <div className="modal-footer">
+            {e.cardId ? (
+              <button className="btn primary" onClick={cards}>
+                <CreditCard />
+                Ver cartões
+              </button>
+            ) : (
+              !e.cancelled &&
+              !readOnly &&
+              (e.paidDate ? (
+                <button className="btn" onClick={() => go('estornar')}>
+                  <Undo2 />
+                  Desfazer {income ? 'recebimento' : 'pagamento'}
+                </button>
+              ) : (
+                <>
+                  <button className="btn danger" onClick={() => go('cancelar')}>
+                    <Ban />
+                    Cancelar
+                  </button>
+                  <button className="btn" onClick={() => go('edit')}>
+                    <Pencil />
+                    Editar
+                  </button>
+                  <button className="btn primary" onClick={() => go('pagar')}>
+                    <Check />
+                    {income ? 'Receber' : 'Pagar'}
+                  </button>
+                </>
+              ))
+            )}
+          </div>
+        </>
+      ) : (
+        <form onSubmit={submit} onChange={() => setRequestId(crypto.randomUUID())}>
+          <div className="form-grid">
+            {form && (
+              <>
+                <div className="segmented span2">
+                  {(['despesa', 'receita'] as const).map((t) => (
+                    <button
+                      type="button"
+                      key={t}
+                      disabled={!!e?.seriesId}
+                      aria-pressed={kind === t}
+                      onClick={() => setKind(t)}
+                    >
+                      {t === 'despesa' ? <ArrowUpRight /> : <ArrowDownLeft />}
+                      {t === 'despesa' ? 'Despesa' : 'Receita'}
+                    </button>
+                  ))}
+                </div>
+                <label className="field span2">
+                  Descrição
+                  <input
+                    required
+                    maxLength={180}
+                    pattern=".*\S.*"
+                    name="description"
+                    defaultValue={e?.description}
+                    placeholder={income ? 'Ex. Salário' : 'Ex. Energia elétrica'}
+                  />
+                </label>
+                <label className="field">
+                  {split ? 'Valor total' : e?.installmentCount ? 'Valor da parcela' : 'Valor'} (R$)
+                  <input
+                    required
+                    value={amount}
+                    inputMode="decimal"
+                    placeholder="0,00"
+                    onChange={(event) => setAmount(event.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  {income ? 'Data prevista' : 'Vencimento'}
+                  <input
+                    type="date"
+                    required
+                    min="1900-01-01"
+                    max="2199-12-31"
+                    value={due}
+                    onChange={(event) => setDue(event.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  Categoria
+                  <select name="category" defaultValue={e?.categoryId ?? ''}>
+                    <option value="">Sem categoria</option>
+                    {s.categories.map((c) => (
+                      <option value={c.id} key={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {wallet}
+                {!e && (
+                  <>
+                    <label className="field span2">
+                      Repetição
+                      <select value={repeat} onChange={(event) => setRepeat(event.target.value)}>
+                        <option value="">Uma vez</option>
+                        <option value="parcelada">Parcelar o valor total</option>
+                        <option value="recorrente">Repetir o valor todo mês</option>
+                      </select>
+                    </label>
+                    {split && (
+                      <>
+                        <label className="field">
+                          Número de parcelas
+                          <input
+                            type="number"
+                            required
+                            min={2}
+                            max={360}
+                            value={count || ''}
+                            onChange={(event) => setCount(Number(event.target.value))}
+                          />
+                        </label>
+                        <div className="notice">
+                          {money >= count && count >= 2 ? (
+                            <>
+                              {money % count === 0
+                                ? count + ' parcelas de ' + brl(money / count) + '. '
+                                : (money % count) +
+                                  ' × ' +
+                                  brl(Math.ceil(money / count)) +
+                                  ' e ' +
+                                  (count - (money % count)) +
+                                  ' × ' +
+                                  brl(Math.floor(money / count)) +
+                                  '. '}
+                              {money % count === 0
+                                ? ''
+                                : money % count === 1
+                                  ? 'A primeira inclui o centavo restante.'
+                                  : 'As primeiras ' + (money % count) + ' incluem um centavo a mais.'}
+                            </>
+                          ) : (
+                            'Informe o total da compra.'
+                          )}
+                        </div>
+                      </>
+                    )}
+                    {repeat === 'recorrente' && (
+                      <label className="field span2">
+                        Repetir até (opcional)
+                        <input type="date" name="end" min={due} />
+                        <small>Sem data final, geramos mais 12 meses. Amplie o período em Lançamentos.</small>
+                      </label>
+                    )}
+                    <label className="check span2">
+                      <input type="checkbox" checked={paid} onChange={(ev) => setPaid(ev.target.checked)} />
+                      {repeat ? 'Primeira ocorrência já ' : 'Já '}
+                      {income ? 'recebida' : 'paga'}
+                    </label>
+                    {paid && (s.wallets.length ? paidDate : noWallet)}
+                  </>
+                )}
+                <details className="span2" open={!!e?.competence}>
+                  <summary>
+                    <CalendarDays />
+                    Competência opcional
+                  </summary>
+                  <label className="field">
+                    Data de referência
+                    <input name="competence" type="date" defaultValue={e?.competence ?? ''} />
+                  </label>
+                </details>
+              </>
+            )}
+            {pay &&
+              (s.wallets.length ? (
+                <>
+                  {wallet}
+                  {paidDate}
+                </>
+              ) : (
+                noWallet
+              ))}
+            {mode === 'estornar' && e && (
+              <>
+                <p className="span2 muted">
+                  O valor será revertido na conta de origem. O lançamento voltará a ficar em aberto e o
+                  histórico será mantido.
+                </p>
+                <label className="field span2">
+                  Data do estorno
+                  <input
+                    name="date"
+                    type="date"
+                    required
+                    min={e.paidDate ?? undefined}
+                    max={s.today}
+                    defaultValue={s.today}
+                  />
+                </label>
+              </>
+            )}
+            {cancel && (
+              <p className="span2 muted">
+                O lançamento ficará no histórico como cancelado e sairá das projeções. Essa ação é definitiva.
+              </p>
+            )}
+            {scopeControl}
+          </div>
+          {error && (
+            <p className="error-text" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="modal-footer">
+            <button
+              type="button"
+              disabled={busy}
+              className="btn"
+              onClick={() => (e && !quick && !conflict ? go('view') : onClose())}
+            >
+              Voltar
+            </button>
+            {conflict ? (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  onClose()
+                  refresh()
+                }}
+              >
+                Atualizar dados
+              </button>
+            ) : (
+              <button
+                disabled={
+                  busy || readOnly || ((pay || paid) && !s.wallets.length) || (scope === 'future' && !series)
+                }
+                className={'btn ' + (cancel ? 'danger' : 'primary')}
+              >
+                {busy ? 'Salvando…' : form ? 'Salvar lançamento' : title}
+              </button>
+            )}
+          </div>
+        </form>
+      )}
+    </Modal>
+  )
+}

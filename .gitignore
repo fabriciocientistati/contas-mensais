@@ -9,7 +9,9 @@ Thumbs.db
 
 # Docker
 **/data/
-**/.dockerignore
+**/*.sqlite*
+**/*.dump
+**/*.backup
 
 # Build geral
 **/publish/

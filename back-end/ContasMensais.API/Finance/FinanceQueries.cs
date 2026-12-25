@@ -1,0 +1,199 @@
+using ContasMensais.API.Authorization;
+using ContasMensais.API.DbContext;
+using Microsoft.EntityFrameworkCore;
+
+namespace ContasMensais.API.Finance;
+
+public static partial class FinanceModule
+{
+    private static bool Period(int ano, int mes) => ano is >= 1900 and <= 2199 && mes is >= 1 and <= 12;
+    private static IQueryable<Entry> Entries(AppDbContext db, Guid owner) =>
+        db.Set<Entry>().Where(e => e.OwnerId == owner);
+
+    public static IQueryable<Entry> Filter(IQueryable<Entry> entries, DateOnly today, string? q,
+        string? kind, string? status, Guid? categoryId, Guid? walletId)
+    {
+        if (!string.IsNullOrWhiteSpace(q))
+        {
+            var term = q.Trim().ToLowerInvariant();
+            entries = entries.Where(e => e.Description.ToLower().Contains(term));
+        }
+        if (!string.IsNullOrEmpty(kind)) entries = entries.Where(e => e.Kind == kind);
+        if (categoryId.HasValue) entries = entries.Where(e => e.CategoryId == categoryId);
+        if (walletId.HasValue) entries = entries.Where(e => (e.PaidWalletId ?? e.WalletId) == walletId);
+
+        return status switch
+        {
+            "aberto" => entries.Where(e => !e.Cancelled && e.PaidDate == null),
+            "vencido" => entries.Where(e => !e.Cancelled && e.PaidDate == null && e.DueDate < today),
+            "pago" => entries.Where(e => !e.Cancelled && e.PaidDate != null),
+            "cancelado" => entries.Where(e => e.Cancelled),
+            null or "" => entries,
+            _ => entries.Where(_ => false)
+        };
+    }
+
+    private static async Task<IResult> ListEntries(HttpContext ctx, AppDbContext db, int ano, int mes,
+        string? q, string? kind, string? status, Guid? categoryId, Guid? walletId, int page = 1, int pageSize = 50)
+    {
+        if (!Period(ano, mes) || q?.Length > 180 || page is < 1 or > 1_000_000 || pageSize is < 1 or > 200 ||
+            kind is not (null or "" or "receita" or "despesa") ||
+            status is not (null or "" or "aberto" or "vencido" or "pago" or "cancelado"))
+            return Invalid("Confira o período, a paginação e os filtros.");
+        var start = new DateOnly(ano, mes, 1);
+        var end = start.AddMonths(1);
+        var entries = Filter(Entries(db, FinanceAccess.Owner(ctx)).AsNoTracking()
+            .Where(e => e.DueDate >= start && e.DueDate < end), Today(ctx), q, kind, status, categoryId, walletId);
+        var totals = await entries.GroupBy(_ => 1).Select(g => new
+        {
+            Total = g.Count(),
+            Income = g.Sum(e => !e.Cancelled && e.Kind == "receita" ? e.AmountCents : 0L),
+            Expense = g.Sum(e => !e.Cancelled && e.Kind == "despesa" ? e.AmountCents : 0L)
+        }).SingleOrDefaultAsync();
+        var items = await entries.OrderBy(e => e.DueDate).ThenBy(e => e.Id)
+            .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
+        return Results.Ok(new
+        {
+            items, total = totals?.Total ?? 0, incomeCents = totals?.Income ?? 0L, expenseCents = totals?.Expense ?? 0L
+        });
+    }
+
+    private static async Task<IResult> GetEntry(HttpContext ctx, AppDbContext db, Guid id)
+    {
+        var entry = await Entries(db, FinanceAccess.Owner(ctx)).AsNoTracking().SingleOrDefaultAsync(e => e.Id == id);
+        return entry is null ? Missing() : Results.Ok(entry);
+    }
+
+    private static async Task<IResult> SeriesPreview(HttpContext ctx, AppDbContext db, Guid id)
+    {
+        var entries = Entries(db, FinanceAccess.Owner(ctx)).AsNoTracking();
+        var item = await entries.SingleOrDefaultAsync(e => e.Id == id);
+        if (item is null) return Missing();
+        var series = item.SeriesId is not null ? entries.Where(e => e.SeriesId == item.SeriesId)
+            : item.PurchaseId is not null ? entries.Where(e => e.PurchaseId == item.PurchaseId)
+            : entries.Where(e => e.Id == id);
+        var selected = item.Installment ?? 1;
+        var preview = await series.GroupBy(_ => 1).Select(g => new
+        {
+            RemainingCents = g.Sum(e => !e.Cancelled && e.PaidDate == null ? e.AmountCents : 0L),
+            PendingCount = g.Count(e => !e.Cancelled && e.PaidDate == null),
+            FutureCount = g.Count(e => !e.Cancelled && e.PaidDate == null && (e.Installment ?? 1) >= selected),
+            PaidCount = g.Count(e => !e.Cancelled && e.PaidDate != null),
+            LastDueDate = g.Max(e => e.DueDate)
+        }).SingleAsync();
+        return Results.Ok(preview);
+    }
+
+    private static async Task<IResult> History(HttpContext ctx, AppDbContext db, Guid id)
+    {
+        var owner = FinanceAccess.Owner(ctx);
+        if (!await Entries(db, owner).AnyAsync(e => e.Id == id)) return Missing();
+        return Results.Ok(await db.Set<EntryEvent>().AsNoTracking()
+            .Where(e => e.OwnerId == owner && e.EntryId == id).OrderBy(e => e.Version)
+            .Select(e => new {
+                e.Id, e.EntryId, e.OwnerId, e.ActorId, e.Action, e.Kind, e.Description,
+                e.AmountCents, e.DueDate, e.Date, e.WalletId, e.DeltaCents, e.Version, e.RecordedAt,
+                ActorName = db.Usuarios.Where(u => u.Id == e.ActorId).Select(u => u.Nome).FirstOrDefault()
+            }).ToListAsync());
+    }
+
+    private static async Task<IResult> ListTransfers(HttpContext ctx, AppDbContext db, int ano, int mes)
+    {
+        if (!Period(ano, mes)) return Invalid("Período inválido.");
+        var owner = FinanceAccess.Owner(ctx);
+        var start = new DateOnly(ano, mes, 1);
+        var end = start.AddMonths(1);
+        return Results.Ok(await db.Set<Transfer>().AsNoTracking()
+            .Where(t => t.OwnerId == owner && t.Date >= start && t.Date < end)
+            .OrderBy(t => t.Date).ThenBy(t => t.RecordedAt).ToListAsync());
+    }
+
+    private static async Task<IResult> Summary(HttpContext ctx, AppDbContext db, int ano, int mes)
+    {
+        if (!Period(ano, mes)) return Invalid("Período inválido.");
+        var owner = FinanceAccess.Owner(ctx);
+        var today = Today(ctx);
+        var start = new DateOnly(ano, mes, 1);
+        var end = start.AddMonths(1);
+        var year = new DateOnly(ano, 1, 1);
+        var nextYear = year.AddYears(1);
+        var through = end.AddYears(1);
+        var active = Entries(db, owner).AsNoTracking().Where(e => !e.Cancelled);
+        var open = active.Where(e => e.PaidDate == null);
+        var cash = db.Set<EntryEvent>().AsNoTracking()
+            .Where(m => m.OwnerId == owner && m.WalletId != null && m.DeltaCents != 0 && m.Date <= today);
+        var accounts = db.Set<Wallet>().AsNoTracking().Where(w => w.OwnerId == owner);
+        var transfers = db.Set<Transfer>().AsNoTracking().Where(t => t.OwnerId == owner && t.Date <= today);
+
+        // Os dois lados da transferência se anulam no saldo consolidado.
+        var wallets = await accounts.OrderBy(w => w.Name).Select(w => new
+        {
+            w.Id, w.OwnerId, w.Name, w.Kind, w.OpeningCents, w.OpeningDate, w.Version,
+            BalanceCents = (w.OpeningDate <= today ? w.OpeningCents : 0L)
+                + cash.Where(m => m.WalletId == w.Id).Sum(m => m.DeltaCents)
+                + transfers.Where(t => t.ToWalletId == w.Id).Sum(t => t.AmountCents)
+                - transfers.Where(t => t.FromWalletId == w.Id).Sum(t => t.AmountCents)
+        }).ToListAsync();
+        var balanceCents = wallets.Sum(w => w.BalanceCents);
+
+        // Composição do mês por data de caixa efetiva. Um estorno é a inversão da mesma classe.
+        var realized = await cash.Where(m => m.Date >= start && m.Date < end)
+            .GroupBy(m => m.Kind).Select(g => new { Kind = g.Key, Value = g.Sum(m => m.DeltaCents) })
+            .ToDictionaryAsync(g => g.Kind, g => g.Value);
+        var pending = await open.Where(e => e.DueDate < end)
+            .GroupBy(e => e.Kind).Select(g => new
+            {
+                Kind = g.Key,
+                ThisMonth = g.Sum(e => e.DueDate >= start ? e.AmountCents : 0L),
+                ThroughEnd = g.Sum(e => e.AmountCents)
+            }).ToDictionaryAsync(g => g.Kind);
+        var late = open.Where(e => e.DueDate < today && e.Kind == "despesa");
+        var overdue = await late.OrderBy(e => e.DueDate).ThenBy(e => e.Id).Take(8).ToListAsync();
+        var overdueTotals = await late
+            .GroupBy(_ => 1).Select(g => new { Amount = g.Sum(e => e.AmountCents), Count = g.Count() })
+            .SingleOrDefaultAsync();
+        var income = pending.GetValueOrDefault("receita");
+        var expense = pending.GetValueOrDefault("despesa");
+
+        // Um mês já encerrado mostra o caixa real de fechamento. Não projeta movimentos para trás.
+        var projectedCents = end <= today
+            ? await accounts.Where(w => w.OpeningDate < end).SumAsync(w => w.OpeningCents)
+                + await cash.Where(m => m.Date < end).SumAsync(m => m.DeltaCents)
+            : balanceCents + (income?.ThroughEnd ?? 0L) - (expense?.ThroughEnd ?? 0L);
+        var categories = await db.Set<Category>().AsNoTracking().Where(c => c.OwnerId == owner)
+            .OrderBy(c => c.Name).ToListAsync();
+        var byCategory = await active.Where(e => e.Kind == "despesa" && e.DueDate >= start && e.DueDate < end)
+            .GroupBy(e => e.CategoryId).Select(g => new { CategoryId = g.Key, AmountCents = g.Sum(e => e.AmountCents) })
+            .OrderByDescending(g => g.AmountCents).ToListAsync();
+        var yearly = await active.Where(e => e.DueDate >= year && e.DueDate < nextYear)
+            .GroupBy(e => e.DueDate.Month).Select(g => new
+            {
+                Month = g.Key,
+                Income = g.Sum(e => e.Kind == "receita" ? e.AmountCents : 0L),
+                Expense = g.Sum(e => e.Kind == "despesa" ? e.AmountCents : 0L)
+            }).ToDictionaryAsync(g => g.Month);
+        var annual = Enumerable.Range(1, 12).Select(month => new
+        {
+            month, incomeCents = yearly.GetValueOrDefault(month)?.Income ?? 0L,
+            expenseCents = yearly.GetValueOrDefault(month)?.Expense ?? 0L
+        });
+        var upcoming = await open.Where(e => e.DueDate >= today && e.Kind == "despesa")
+            .OrderBy(e => e.DueDate).ThenBy(e => e.Id).Take(8).ToListAsync();
+        var commitments = await open.Where(e => e.Kind == "despesa" && e.DueDate >= end && e.DueDate < through)
+            .GroupBy(e => e.DueDate.Month).Select(g => new { Month = g.Key, Value = g.Sum(e => e.AmountCents) })
+            .ToDictionaryAsync(g => g.Month, g => g.Value);
+        var future = Enumerable.Range(0, 12).Select(i => end.AddMonths(i)).Select(date => new
+        {
+            date.Year, date.Month, amountCents = commitments.GetValueOrDefault(date.Month)
+        });
+
+        return Results.Ok(new
+        {
+            today, balanceCents, projectedCents, receivedCents = realized.GetValueOrDefault("receita"),
+            paidCents = -realized.GetValueOrDefault("despesa"),
+            receivableCents = income?.ThisMonth ?? 0L, payableCents = expense?.ThisMonth ?? 0L,
+            overdue, overdueCents = overdueTotals?.Amount ?? 0L, overdueCount = overdueTotals?.Count ?? 0,
+            wallets, categories, byCategory, annual, upcoming, future
+        });
+    }
+}

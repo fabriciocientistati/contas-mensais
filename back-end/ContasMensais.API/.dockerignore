@@ -1,0 +1,16 @@
+bin
+obj
+data
+**/*.db*
+**/*.sqlite*
+**/*.pfx
+**/*.pem
+**/*.log
+**/.env*
+**/secrets*.json
+appsettings.Development.json
+Migrations
+**/*.bak
+**/*.dump
+**/*.sql
+Properties

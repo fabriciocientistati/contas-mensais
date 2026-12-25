@@ -40,6 +40,6 @@ public class AdminUserSeeder
         _db.Usuarios.Add(usuario);
         await _db.SaveChangesAsync();
 
-        Console.WriteLine("[AUTH] Usuario administrador inicial criado: {0}", usuario.Email);
+        Console.WriteLine("[AUTH] Acesso inicial criado. As permissões exigem configuração explícita.");
     }
 }

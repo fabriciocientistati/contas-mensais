@@ -1,9 +1,8 @@
 namespace ContasMensais.API.Models;
 
-public class AuthSettings
+public sealed class AuthSettings
 {
-    public string AdminEmail { get; set; } = string.Empty;
-    public string AdminPassword { get; set; } = string.Empty;
-    public string JwtSecret { get; set; } = string.Empty;
-    public int JwtExpirationMinutes { get; set; } = 1440;
+    public int SessionMinutes { get; set; } = 480;
+    public string? AccessAdminId { get; set; }
+    public string? LegacyOwnerId { get; set; }
 }

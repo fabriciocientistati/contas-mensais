@@ -1,36 +1,60 @@
-name: Build containers do projeto
-
+name: Validação local e contêineres
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   pull_request:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  build:
+  api:
     runs-on: ubuntu-latest
-
+    timeout-minutes: 20
+    env:
+      TESTS: back-end/ContasMensais.API.Tests/ContasMensais.API.Tests.csproj
     steps:
-      - name: Clonar o repositório
-        uses: actions/checkout@v3
-
-      - name: Criar arquivo .env
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet restore "$TESTS" --locked-mode
+      - run: dotnet build "$TESTS" --no-restore -c Release
+      - name: Testar SQLite em memória
+        run: dotnet test "$TESTS" --no-build -c Release
+      - name: Testar PostgreSQL descartável em loopback
+        shell: bash
         run: |
-          echo "API_PORT=5000" >> .env
-          echo "FRONTEND_PORT=3000" >> .env
-          echo "ASPNETCORE_ENVIRONMENT=Development" >> .env
-          echo "VITE_API_URL=http://localhost:5000" >> .env
+          set -eu
+          POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+          export POSTGRES_PASSWORD
+          echo "::add-mask::$POSTGRES_PASSWORD"
+          container=$(docker run -d --rm -p 127.0.0.1::5432 -e POSTGRES_USER=contas_test -e POSTGRES_DB=contas_test -e POSTGRES_PASSWORD postgres:18)
+          trap 'docker stop "$container" >/dev/null' EXIT
+          port=$(docker port "$container" 5432/tcp | cut -d: -f2)
+          for i in {1..45}; do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -U contas_test >/dev/null; then break; fi
+            sleep 1
+          done
+          export CONTAS_TEST_POSTGRES="Host=127.0.0.1;Port=$port;Database=contas_test;Username=contas_test;Password=$POSTGRES_PASSWORD"
+          dotnet test "$TESTS" --no-build -c Release
+      - run: docker build back-end/ContasMensais.API
 
-      - name: Instalar Docker Compose
-        run: |
-          sudo curl -L "https://github.com/docker/compose/releases/latest/download/docker-compose-$(uname -s)-$(uname -m)" -o /usr/local/bin/docker-compose
-          sudo chmod +x /usr/local/bin/docker-compose
-          docker-compose --version
-
-      - name: Buildar containers backend e frontend
-        run: |
-          docker compose --env-file .env -f docker-compose.yaml build
-        working-directory: ./
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: front-end/ContasMensais.Web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: docker build .

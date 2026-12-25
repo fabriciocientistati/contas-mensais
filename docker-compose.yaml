@@ -1,24 +1,30 @@
+# Composição local. Para Railway, configure o proxy e o PostgreSQL separadamente.
 services:
   contas-api:
     build:
       context: ./back-end/ContasMensais.API
-    container_name: contas-api
     ports:
-      - "${API_PORT}:5000"
+      - "127.0.0.1:${API_PORT:-5000}:5000"
     volumes:
-      - ./back-end/ContasMensais.API/data:/data
+      - ./back-end/ContasMensais.API/data:/app/data
     environment:
-      - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT}
-
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__DefaultConnection: "Data Source=/app/data/contas-v2.db"
+      Database__InitializeNew: ${Database__InitializeNew:-false}
+      AuthSettings__AdminEmail: ${AuthSettings__AdminEmail:-}
+      AuthSettings__AdminPassword: ${AuthSettings__AdminPassword:-}
+      AuthSettings__AccessAdminId: ${AuthSettings__AccessAdminId:-}
+      AuthSettings__LegacyOwnerId: ${AuthSettings__LegacyOwnerId:-}
+      EmailSettings__Enabled: ${EmailSettings__Enabled:-false}
+      EmailSettings__Remetente: ${EmailSettings__Remetente:-}
+      GmailSettings__ClientId: ${GmailSettings__ClientId:-}
+      GmailSettings__ClientSecret: ${GmailSettings__ClientSecret:-}
+      GmailSettings__RefreshToken: ${GmailSettings__RefreshToken:-}
+      AllowedOrigins__0: "http://127.0.0.1:${FRONTEND_PORT:-3000}"
   contas-web:
     build:
       context: ./front-end/ContasMensais.Web
-      args:
-        - VITE_API_URL=${VITE_API_URL}
-    container_name: contas-web
     ports:
-      - "${FRONTEND_PORT}:80"
-    environment:
-      - VITE_API_URL=${VITE_API_URL}
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:80"
     depends_on:
       - contas-api

@@ -7,4 +7,5 @@ public class Usuario
     public string PasswordHash { get; set; } = string.Empty;
     public string Nome { get; set; } = string.Empty;
     public DateTime CriadoEm { get; set; } = DateTime.UtcNow;
+    public AccessProfile? Access { get; set; }
 }

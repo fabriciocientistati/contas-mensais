@@ -1,155 +1,150 @@
-import { useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
-import { FaFingerprint } from 'react-icons/fa';
-import { toast } from 'react-toastify';
-import api from '../services/api';
-import {
-  getBiometricLoginState,
-  saveAuthSession,
-  unlockAuthSessionWithBiometrics,
-} from '../services/authStorage';
-import {
-  authenticateWithPlatformBiometrics,
-  isPlatformBiometricAvailable,
-} from '../services/deviceBiometrics';
+import { useState, type FormEvent } from 'react'
+import { ArrowRight, Eye, EyeOff, LockKeyhole, ShieldCheck } from 'lucide-react'
+import api from '../services/api'
+import { errorMessage, type Profile } from '../finance'
+import { Brand } from './Brand'
 
-type LoginResponse = {
-  token: string;
-  email: string;
-  expiresAt: string;
-};
-
-function Login() {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [biometricLoading, setBiometricLoading] = useState(false);
-  const [biometricAvailable, setBiometricAvailable] = useState(false);
-  const biometricLoginState = getBiometricLoginState();
-
-  useEffect(() => {
-    isPlatformBiometricAvailable()
-      .then(setBiometricAvailable)
-      .catch(() => setBiometricAvailable(false));
-  }, []);
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-
-    if (!email.trim() || !password.trim()) {
-      toast.warning('Informe e-mail e senha.');
-      return;
-    }
-
-    setLoading(true);
-
+type Mode = 'login' | 'invite' | 'recover'
+const info = {
+  login: ['Entrar na sua conta', 'Use seu e-mail e senha para acessar seu espaço.', 'Entrar'],
+  invite: ['Aceitar convite', 'Informe o código que você recebeu e escolha uma senha.', 'Ativar meu acesso'],
+  recover: [
+    'Recuperar acesso',
+    'Use o código de recuperação que você guardou nas configurações.',
+    'Alterar senha',
+  ],
+}
+export default function Login({
+  start,
+  message,
+  localDemo,
+}: {
+  start: (u: Profile) => void
+  message: string
+  localDemo: boolean
+}) {
+  const [mode, setMode] = useState<Mode>('login')
+  const [error, setError] = useState('')
+  const [show, setShow] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [title, subtitle, label] = info[mode]
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+    const data = Object.fromEntries(new FormData(event.currentTarget))
+    setBusy(true)
+    setError('')
     try {
-      const { data } = await api.post<LoginResponse>('/auth/login', {
-        email: email.trim(),
-        password,
-      });
-
-      saveAuthSession({
-        token: data.token,
-        email: data.email,
-        expiresAt: data.expiresAt,
-      });
-
-      toast.success('Login realizado com sucesso.');
-    } catch {
-      toast.error('E-mail ou senha incorretos.');
+      if (mode === 'invite') await api.post('/auth/aceitar-convite', data)
+      if (mode === 'recover') await api.post('/auth/recuperar', { ...data, newPassword: data.password })
+      start((await api.post<Profile>('/auth/login', { email: data.email, password: data.password })).data)
+    } catch (e) {
+      setError(errorMessage(e))
     } finally {
-      setLoading(false);
+      setBusy(false)
     }
   }
-
-  async function handleBiometricLogin() {
-    if (!biometricLoginState) {
-      toast.warning('Entre com e-mail e senha antes de ativar a biometria neste dispositivo.');
-      return;
-    }
-
-    setBiometricLoading(true);
-
-    try {
-      const authenticated = await authenticateWithPlatformBiometrics(biometricLoginState.credential);
-
-      if (!authenticated) {
-        toast.error('Não foi possível confirmar a biometria.');
-        return;
-      }
-
-      unlockAuthSessionWithBiometrics();
-      toast.success('Login realizado com biometria.');
-    } catch {
-      toast.error('Biometria cancelada ou indisponível.');
-    } finally {
-      setBiometricLoading(false);
-    }
+  function go(next: Mode) {
+    setMode(next)
+    setShow(false)
+    setError('')
   }
-
   return (
-    <main className="login-page">
-      <section className="login-card">
-        <div className="login-badge">Contas Mensais</div>
-        <h1>Acesse seu painel</h1>
-        <p className="login-subtitle">
-          Entre com seu e-mail e senha para acompanhar suas contas, receitas e vencimentos.
-        </p>
-
-        <form className="login-form" onSubmit={handleSubmit}>
-          <label>
-            E-mail
-            <input
-              type="email"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              autoComplete="email"
-              placeholder="seu@email.com"
-            />
-          </label>
-
-          <label>
-            Senha
-            <input
-              type="password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              autoComplete="current-password"
-              placeholder="Sua senha"
-            />
-          </label>
-
-          <button type="submit" disabled={loading}>
-            {loading ? 'Entrando...' : 'Entrar'}
-          </button>
-        </form>
-
-        {biometricAvailable && biometricLoginState && (
-          <div className="biometric-login">
-            <div className="biometric-divider">
-              <span>ou</span>
-            </div>
-            <button
-              type="button"
-              className="biometric-button"
-              onClick={handleBiometricLogin}
-              disabled={biometricLoading}
-              title="Entrar com Face ID, Touch ID ou biometria do dispositivo"
-            >
-              <FaFingerprint aria-hidden="true" />
-              {biometricLoading ? 'Confirmando...' : 'Entrar com biometria'}
-            </button>
-            <span className="biometric-email">{biometricLoginState.email}</span>
+    <main className="auth-screen">
+      <section className="auth-side">
+        <Brand />
+        <div className="welcome">
+          <span className="eyebrow">Finanças pessoais</span>
+          <h1>
+            Seu mês,
+            <br />
+            em perspectiva.
+          </h1>
+          <p>Acompanhe o que já entrou, o que falta pagar e quanto vai sobrar.</p>
+        </div>
+        <span className="auth-foot">
+          <ShieldCheck /> Compartilhamento somente por convite
+        </span>
+      </section>
+      <section className="auth-content">
+        <div className="auth-box">
+          <div className="mobile-brand">
+            <Brand />
           </div>
-        )}
-
-        <p className="login-note">
-          Em dispositivos compatíveis, você pode ativar Face ID, Touch ID ou leitor digital após o login.
-        </p>
+          <h1>{title}</h1>
+          <p className="muted">{subtitle}</p>
+          {message && <p className="notice">{message}</p>}
+          <form key={mode} onSubmit={submit}>
+            {mode === 'invite' && (
+              <label className="field">
+                Seu nome
+                <input name="nome" required autoComplete="name" />
+              </label>
+            )}
+            <label className="field">
+              E-mail
+              <input name="email" type="email" autoComplete="username" required placeholder="seu@email.com" />
+            </label>
+            {mode !== 'login' && (
+              <label className="field">
+                Código de {mode === 'invite' ? 'convite' : 'recuperação'}
+                <input name="codigo" required autoComplete="one-time-code" />
+              </label>
+            )}
+            <label className="field">
+              {mode === 'login' ? 'Senha' : 'Nova senha'}
+              <span className="input-action">
+                <input
+                  name="password"
+                  type={show ? 'text' : 'password'}
+                  minLength={mode === 'login' ? 1 : 12}
+                  maxLength={128}
+                  required
+                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                  placeholder={mode === 'login' ? 'Digite sua senha' : 'Pelo menos 12 caracteres'}
+                />
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={show ? 'Ocultar senha' : 'Mostrar senha'}
+                  onClick={() => setShow(!show)}
+                >
+                  {show ? <EyeOff /> : <Eye />}
+                </button>
+              </span>
+            </label>
+            {error && (
+              <p role="alert" className="error-text">
+                {error}
+              </p>
+            )}
+            <button className="btn primary" disabled={busy}>
+              {busy ? 'Aguarde…' : label}
+              <ArrowRight />
+            </button>
+          </form>
+          <div className="auth-links">
+            {mode === 'login' ? (
+              <>
+                <button onClick={() => go('recover')}>Esqueci a senha</button>
+                <button onClick={() => go('invite')}>Tenho um convite</button>
+              </>
+            ) : (
+              <button onClick={() => go('login')}>Voltar para a entrada</button>
+            )}
+          </div>
+          {localDemo && (
+            <div className="demo-login">
+              <span>
+                <LockKeyhole /> Prévia local com dados fictícios
+              </span>
+              <a className="btn" href="/_local/titular">
+                Entrar na demonstração
+              </a>
+            </div>
+          )}
+        </div>
       </section>
     </main>
-  );
+  )
 }
-
-export default Login;

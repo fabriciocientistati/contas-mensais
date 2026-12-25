@@ -6,7 +6,6 @@ dist/
 .env.*
 
 # NPM/Yarn
-package-lock.json
 yarn.lock
 
 # IDE/editor configs
