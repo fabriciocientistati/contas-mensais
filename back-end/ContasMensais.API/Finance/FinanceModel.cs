@@ -159,6 +159,14 @@ public static partial class FinanceModule
         entries.HasOne<Wallet>().WithMany().HasForeignKey(e => new { e.OwnerId, e.PaidWalletId })
             .HasPrincipalKey(w => new { w.OwnerId, w.Id }).OnDelete(DeleteBehavior.Restrict);
 
+        var paymentCodes = model.Entity<EntryPaymentCodes>();
+        paymentCodes.ToTable(EntryPaymentCodes.Table);
+        paymentCodes.HasKey(c => new { c.OwnerId, c.EntryId });
+        paymentCodes.HasOne<Entry>().WithOne().HasForeignKey<EntryPaymentCodes>(c => new { c.OwnerId, c.EntryId })
+            .HasPrincipalKey<Entry>(e => new { e.OwnerId, e.Id }).OnDelete(DeleteBehavior.Cascade);
+        paymentCodes.Property(c => c.Boleto).HasMaxLength(48);
+        paymentCodes.Property(c => c.Pix).HasMaxLength(1024);
+
         var transfers = Owned<Transfer>("Transfers");
         transfers.HasIndex(t => new { t.OwnerId, t.Date });
         transfers.HasOne<Wallet>().WithMany().HasForeignKey(t => new { t.OwnerId, t.FromWalletId })

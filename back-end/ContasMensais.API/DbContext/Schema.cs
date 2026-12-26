@@ -1,5 +1,6 @@
 using ContasMensais.API.Authorization;
 using ContasMensais.API.Services;
+using ContasMensais.API.Finance;
 using ContasMensais.API.Notifications;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -26,11 +27,13 @@ public static class Schema
         var design = db.GetService<IDesignTimeModel>().Model;
         var model = design.GetRelationalModel();
         string script;
-        if (action is "new" or "upgrade" or "email" or "casa")
+        if (action is "new" or "upgrade" or "email" or "casa" or "categorias" or "pagamento")
         {
             bool SelectTable(string name) => action switch
             {
                 "email" => name is MailModel.Preferences or MailModel.Deliveries,
+                "categorias" => name == CategoryLearning.Table,
+                "pagamento" => name == EntryPaymentCodes.Table,
                 "casa" => provider == "sqlite" || HouseholdTable(name),
                 _ => !Legacy(name)
             };
@@ -60,7 +63,7 @@ public static class Schema
                     $"ALTER TABLE {archived} RENAME TO {normal};";
             }));
         }
-        else throw new ArgumentException("Ação esperada: new, upgrade, email, casa, archive ou resume.");
+        else throw new ArgumentException("Ação esperada: new, upgrade, email, casa, categorias, pagamento, archive ou resume.");
         var setup = provider == "sqlite" && action == "casa" ? "PRAGMA foreign_keys = ON;\n" : "";
         return $"{setup}BEGIN;\n{script}\nCOMMIT;";
     }
@@ -68,7 +71,7 @@ public static class Schema
     private static bool Legacy(string table) => table is "Usuarios" or "Contas" or "Receitas";
 
     private static bool HouseholdTable(string name) =>
-        name is "FinancialSpaces" or "InAppActivities" or "InAppReads" or "InAppPreferences";
+        name is "FinancialSpaces" or "InAppActivities" or "InAppReads" or "InAppPreferences" or CategoryLearning.Table;
 
     private const string PersonalSpaces = """
         INSERT INTO "FinancialSpaces" ("Id", "UserId", "IsHousehold")
@@ -110,7 +113,7 @@ public static class Schema
         foreach (var table in tables)
         {
             if (table.Name == "FinancialSpaces") result.Add(PersonalSpaces);
-            if (HouseholdTable(table.Name)) continue;
+            if (HouseholdTable(table.Name) || table.Name == EntryPaymentCodes.Table) continue;
             var columns = string.Join(", ", table.Columns.Select(c => $"\"{c.Name}\""));
             result.Add($"INSERT INTO main.\"{table.Name}\" ({columns}) " +
                 $"SELECT {columns} FROM anterior.\"{table.Name}\";");

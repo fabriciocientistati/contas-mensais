@@ -1,4 +1,5 @@
 using ContasMensais.API.Authorization;
+using System.Text.Json.Serialization;
 using ContasMensais.API.DbContext;
 using Microsoft.EntityFrameworkCore;
 
@@ -8,7 +9,10 @@ public static partial class FinanceModule
 {
     private sealed record EntryInput(string Kind, string Description, long AmountCents, DateOnly DueDate, Guid RequestId,
         Guid? CategoryId = null, Guid? WalletId = null, DateOnly? PaidDate = null, DateOnly? Competence = null,
-        string? SeriesKind = null, int? Count = null, DateOnly? EndDate = null, int? Version = null, string? Scope = null);
+        string? SeriesKind = null, int? Count = null, DateOnly? EndDate = null, int? Version = null, string? Scope = null,
+        bool FromDocument = false,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool RememberCategory = false,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PaymentCodesInput? PaymentCodes = null);
     private sealed record EntryAction(int Version, Guid RequestId, Guid? WalletId = null, DateOnly? Date = null,
         string? Scope = null);
     private sealed record ThroughInput(DateOnly Through, Guid RequestId);
@@ -22,6 +26,10 @@ public static partial class FinanceModule
             data.SeriesKind is not (null or "" or "parcelada" or "recorrente") ||
             data.EndDate < data.DueDate || data.EndDate?.Year > 2199)
             return Invalid("Confira o tipo, a descrição, o valor e as datas do lançamento.");
+        if (data.PaymentCodes is { } paymentCodes &&
+            ((paymentCodes.Boleto is { } boleto && (data.Kind != "despesa" || !ValidBoletoLine(boleto))) ||
+             (paymentCodes.Pix is { } pix && (data.Kind != "despesa" || !ValidPixCode(pix)))))
+            return Invalid("Confira a linha digitável e o código Pix. Esses códigos pertencem a despesas.");
         if (data.CategoryId != null && !await db.Set<Category>()
             .AnyAsync(c => c.OwnerId == owner && c.Id == data.CategoryId)) return Missing();
         if (data.PaidDate is not null && (data.WalletId is null || data.PaidDate > today))
@@ -44,6 +52,17 @@ public static partial class FinanceModule
             var actor = FinanceAccess.User(ctx);
             var today = Today(ctx);
             if (await ValidateEntry(db, owner, today, data) is { } error) return error;
+            if (data.FromDocument)
+            {
+                var description = data.Description.Trim().ToUpperInvariant();
+                var count = data.SeriesKind == "parcelada" ? data.Count.GetValueOrDefault(1) : 1;
+                var firstCents = count > 1 ? data.AmountCents / count + (data.AmountCents % count > 0 ? 1 : 0) : data.AmountCents;
+                if (await db.Set<Entry>().AnyAsync(x => x.OwnerId == owner && x.CardId == null &&
+                    !x.Cancelled && x.Kind == data.Kind && x.DueDate == data.DueDate &&
+                    x.AmountCents == firstCents && x.Description.ToUpper() == description &&
+                    (count == 1 ? x.InstallmentCount == null : x.Installment == 1 && x.InstallmentCount == count)))
+                    return Conflict("Já existe um lançamento com a mesma descrição, valor e vencimento.");
+            }
             Entry first;
             if (string.IsNullOrEmpty(data.SeriesKind))
             {
@@ -78,8 +97,11 @@ public static partial class FinanceModule
                 db.Set<EntrySeries>().Add(series);
                 first = Generate(db, series, through, actor, today).First!;
             }
+            if (data.PaymentCodes is not null) await SetPaymentCodes(db, first, data.PaymentCodes, creating: true);
             // A liquidação opcional pertence apenas à primeira ocorrência.
             if (data.PaidDate is { } date) Settle(db, first, data.WalletId!.Value, date, actor);
+            if (data.FromDocument && data.RememberCategory && data.CategoryId is { } categoryId)
+                await CategoryLearning.Remember(db, owner, first.Description, categoryId);
             return Results.Created($"/lancamentos/{first.Id}", first);
         });
 
@@ -169,6 +191,7 @@ public static partial class FinanceModule
                 return Invalid("Confira o alcance e o tipo da edição. Use a ação de pagamento para liquidar.");
             if (await ValidateEntry(db, owner, today, data) is { } validation) return validation;
             var targets = await Targets(db, item, data.Scope);
+            var changeKind = data.Kind != item.Kind;
             var changeAmount = data.AmountCents != item.AmountCents;
             var changeDue = data.DueDate != item.DueDate;
             var changeCompetence = data.Competence != item.Competence;
@@ -218,6 +241,8 @@ public static partial class FinanceModule
                 target.Version++;
                 Record(db, target, actor, "edição", today);
             }
+            if (data.PaymentCodes is not null || data.Kind == "receita" && changeKind)
+                await SetPaymentCodes(db, item, data.PaymentCodes);
             return Results.Ok(item);
         });
 

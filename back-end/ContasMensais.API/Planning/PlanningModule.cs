@@ -17,8 +17,11 @@ public static partial class PlanningModule
         group.MapGet("/lembretes", Reminders);
         group.MapPut("/lembretes", SaveReminders);
         group.MapGet("/cartoes", Cards);
+        group.MapGet("/cartoes/opcoes", CardOptions);
         group.MapPost("/cartoes", NewCard);
+        group.MapPut("/cartoes/{id:guid}", UpdateCard);
         group.MapPost("/cartoes/{id:guid}/compras", Buy);
+        group.MapPut("/cartoes/{id:guid}/compras/{purchaseId:guid}/categoria", ChangePurchaseCategory);
         group.MapPost("/cartoes/{id:guid}/faturas/{due:datetime}/pagar", PayInvoice);
         group.MapPost("/cartoes/{id:guid}/compras/{purchaseId:guid}/estornar", Refund);
         group.MapGet("/lancamentos/exportar/{format}", Export);

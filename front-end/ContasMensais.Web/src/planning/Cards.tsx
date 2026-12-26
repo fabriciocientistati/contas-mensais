@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { CreditCard, Plus, RotateCcw } from 'lucide-react'
-import { brl, dateLabel, errorMessage, moneyToCents, months, type ViewProps } from '../finance'
+import { CreditCard, Pencil, Plus, RotateCcw } from 'lucide-react'
+import { brl, dateLabel, errorMessage, moneyText, moneyToCents, months, type ViewProps } from '../finance'
 import api from '../services/api'
 import { Loading, Modal } from '../ui'
 import { useSubmission } from './useSubmission'
@@ -32,9 +32,21 @@ type Card = {
 }
 type Editor =
   | { type: 'card' }
+  | { type: 'edit'; card: Card }
   | { type: 'purchase'; card: Card }
   | { type: 'pay'; card: Card; due: string; total: number }
   | { type: 'refund'; card: Card; item: Item }
+
+function invoicesByDate(items: Item[]) {
+  const invoices = new Map<string, Item[]>()
+  for (const item of items) {
+    if (item.reversedDate) continue
+    const sameDate = invoices.get(item.dueDate)
+    if (sameDate) sameDate.push(item)
+    else invoices.set(item.dueDate, [item])
+  }
+  return [...invoices].sort(([a], [b]) => a.localeCompare(b))
+}
 
 export default function Cards({
   summary,
@@ -77,20 +89,24 @@ export default function Cards({
     const data = new FormData(event.currentTarget)
     const read = (name: string) => String(data.get(name) ?? '').trim()
     const cents = moneyToCents(read('amount'))
-    if ((editor.type === 'card' || editor.type === 'purchase') && !(cents > 0))
+    if ((editor.type === 'card' || editor.type === 'edit' || editor.type === 'purchase') && !(cents > 0))
       return setError('Informe um valor positivo em reais.')
-    if (editor.type === 'card') {
-      void save(
-        '/cartoes',
-        {
-          name: read('name'),
-          limitCents: cents,
-          closingDay: Number(read('closing')),
-          dueDay: Number(read('due')),
-          walletId: read('wallet'),
-        },
-        'Cartão adicionado.',
-      )
+    if (editor.type === 'card' || editor.type === 'edit') {
+      const terms = {
+        limitCents: cents,
+        closingDay: Number(read('closing')),
+        dueDay: Number(read('due')),
+        walletId: read('wallet'),
+      }
+      if (editor.type === 'card')
+        void save('/cartoes', { ...terms, name: read('name') }, 'Cartão adicionado.')
+      else
+        void save(
+          '/cartoes/' + editor.card.id,
+          { ...terms, version: editor.card.version },
+          'Cartão atualizado.',
+          'put',
+        )
       return
     }
     const path = '/cartoes/' + editor.card.id
@@ -133,14 +149,15 @@ export default function Cards({
       {w.name}
     </option>
   ))
-  const title =
-    editor?.type === 'card'
-      ? 'Novo cartão'
-      : editor?.type === 'purchase'
-        ? 'Nova compra'
-        : editor?.type === 'pay'
-          ? 'Pagar fatura'
-          : 'Estornar compra'
+  const titles = {
+    card: 'Novo cartão',
+    edit: 'Editar cartão',
+    purchase: 'Nova compra',
+    pay: 'Pagar fatura',
+    refund: 'Estornar compra',
+  }
+  const title = editor ? titles[editor.type] : ''
+  const editing = editor?.type === 'edit' ? editor.card : undefined
 
   return (
     <div className="p-stack">
@@ -169,11 +186,8 @@ export default function Cards({
       {[...cards]
         .sort((a, b) => Number(b.id === targetCard) - Number(a.id === targetCard))
         .map((card) => {
-          const active = card.items.filter((item) => !item.reversedDate)
-          const total = active.reduce((sum, item) => sum + item.amountCents, 0)
-          const first = active[0]
-          const settled = first?.paidDate
-          const overdue = first && first.dueDate < summary.today
+          const invoices = invoicesByDate(card.items)
+          const paymentAccount = summary.wallets.find((w) => w.id === card.walletId)?.name
           return (
             <section className="panel" key={card.id}>
               <div className="panel-head">
@@ -182,14 +196,22 @@ export default function Cards({
                   {card.name}
                 </h2>
                 {!readOnly && (
-                  <button
-                    className="btn small"
-                    disabled={!summary.categories.length}
-                    onClick={() => open({ type: 'purchase', card })}
-                  >
-                    <Plus />
-                    Nova compra
-                  </button>
+                  <div className="p-actions">
+                    <button
+                      className="btn small"
+                      aria-label={'Editar cartão ' + card.name}
+                      onClick={() => open({ type: 'edit', card })}
+                    >
+                      <Pencil /> Editar cartão
+                    </button>
+                    <button
+                      className="btn small"
+                      disabled={!summary.categories.length}
+                      onClick={() => open({ type: 'purchase', card })}
+                    >
+                      <Plus /> Nova compra
+                    </button>
+                  </div>
                 )}
               </div>
               <div className="panel-body">
@@ -199,47 +221,66 @@ export default function Cards({
                 <div className="p-invoice">
                   <div className="p-card">
                     <span>Limite disponível hoje</span>
-                    <strong>{brl(card.limitCents - card.openCents)}</strong>
+                    <strong>{brl(Math.max(0, card.limitCents - card.openCents))}</strong>
                     <progress
                       aria-label="Limite utilizado"
                       className="p-progress"
                       max={card.limitCents}
-                      value={card.openCents}
+                      value={Math.min(card.openCents, card.limitCents)}
                     />
                     <span>
                       {brl(card.openCents)} utilizados de {brl(card.limitCents)}
                     </span>
-                  </div>
-                  <div className="p-bill">
-                    <div className="p-line">
-                      <span>Fatura de {months[month - 1].toLowerCase()}</span>
-                      {first && (
-                        <span className={'tag ' + (settled ? 'green' : overdue ? 'red' : 'amber')}>
-                          {settled ? 'Paga' : overdue ? 'Vencida' : 'Em aberto'}
-                        </span>
-                      )}
-                    </div>
-                    <strong>{brl(total)}</strong>
-                    <p className="muted">
-                      Fecha no dia {card.closingDay} ·{' '}
-                      {first ? 'Vence em ' + dateLabel(first.dueDate) : 'Vence no dia ' + card.dueDay}
-                    </p>
-                    {settled ? (
-                      <span className="tag green">Paga em {dateLabel(settled)}</span>
-                    ) : (
-                      first &&
-                      !readOnly && (
-                        <button
-                          className="btn primary small"
-                          onClick={() => open({ type: 'pay', card, due: first.dueDate, total })}
-                        >
-                          Pagar fatura
-                        </button>
-                      )
+                    {card.openCents > card.limitCents && (
+                      <span>{brl(card.openCents - card.limitCents)} acima do limite</span>
                     )}
+                    <div className="p-card-settings">
+                      <span>
+                        Fechamento dia {card.closingDay} · Vencimento dia {card.dueDay}
+                      </span>
+                      {paymentAccount && <span>Conta padrão · {paymentAccount}</span>}
+                    </div>
+                  </div>
+                  <div className="p-bills">
+                    {!invoices.length && (
+                      <div className="p-bill">
+                        <span>Fatura de {months[month - 1].toLowerCase()}</span>
+                        <strong>{brl(0)}</strong>
+                        <p className="muted">Sem compras com vencimento neste mês.</p>
+                      </div>
+                    )}
+                    {invoices.map(([due, items]) => {
+                      const total = items.reduce((sum, item) => sum + item.amountCents, 0)
+                      const settled = items[0].paidDate
+                      const overdue = due < summary.today
+                      return (
+                        <div className="p-bill" key={due}>
+                          <div className="p-line">
+                            <span>Fatura de {months[month - 1].toLowerCase()}</span>
+                            <span className={'tag ' + (settled ? 'green' : overdue ? 'red' : 'amber')}>
+                              {settled ? 'Paga' : overdue ? 'Vencida' : 'Em aberto'}
+                            </span>
+                          </div>
+                          <strong>{brl(total)}</strong>
+                          <p className="muted">Vence em {dateLabel(due)}</p>
+                          {settled ? (
+                            <span className="tag green">Paga em {dateLabel(settled)}</span>
+                          ) : (
+                            !readOnly && (
+                              <button
+                                className="btn primary small"
+                                aria-label={'Pagar fatura de ' + dateLabel(due)}
+                                onClick={() => open({ type: 'pay', card, due, total })}
+                              >
+                                Pagar fatura
+                              </button>
+                            )
+                          )}
+                        </div>
+                      )
+                    })}
                   </div>
                 </div>
-                {!card.items.length && <p className="empty">Nenhuma parcela vence neste mês.</p>}
                 {card.items.map((item) => (
                   <article className="p-item p-line" key={item.id}>
                     <div>
@@ -254,6 +295,7 @@ export default function Cards({
                             ' de uma compra de ' +
                             brl(item.contractCents)
                           : 'À vista'}
+                        {invoices.length > 1 && ' · Fatura de ' + dateLabel(item.dueDate)}
                       </div>
                     </div>
                     <div className="p-actions">
@@ -287,30 +329,58 @@ export default function Cards({
         >
           <form onSubmit={submit}>
             <div className="form-grid">
-              {editor.type === 'card' && (
+              {(editor.type === 'card' || editor.type === 'edit') && (
                 <>
-                  <label className="field">
-                    Apelido
-                    <input name="name" required maxLength={80} placeholder="Ex. Cartão principal" />
-                  </label>
+                  {editor.type === 'card' && (
+                    <label className="field">
+                      Apelido
+                      <input name="name" required maxLength={80} placeholder="Ex. Cartão principal" />
+                    </label>
+                  )}
                   <label className="field">
                     Limite (R$)
-                    <input name="amount" inputMode="decimal" required placeholder="0,00" />
+                    <input
+                      name="amount"
+                      inputMode="decimal"
+                      required
+                      placeholder="0,00"
+                      defaultValue={editing && moneyText(editing.limitCents)}
+                    />
                   </label>
                   <label className="field">
                     Dia de fechamento
-                    <input name="closing" type="number" min="1" max="31" required />
+                    <input
+                      name="closing"
+                      type="number"
+                      min="1"
+                      max="31"
+                      defaultValue={editing?.closingDay}
+                      required
+                    />
                   </label>
                   <label className="field">
                     Dia de vencimento
-                    <input name="due" type="number" min="1" max="31" required />
+                    <input
+                      name="due"
+                      type="number"
+                      min="1"
+                      max="31"
+                      defaultValue={editing?.dueDay}
+                      required
+                    />
                   </label>
                   <label className="field span2">
                     Conta padrão para pagamento
-                    <select name="wallet" required>
+                    <select name="wallet" defaultValue={editing?.walletId} required>
                       {wallets}
                     </select>
                   </label>
+                  {editing && (
+                    <p className="span2 muted">
+                      O novo ciclo vale para as próximas compras. A conta escolhida virá selecionada ao
+                      registrar um pagamento. Os vencimentos e pagamentos já registrados ficam como estão.
+                    </p>
+                  )}
                 </>
               )}
               {editor.type === 'purchase' && (
@@ -360,7 +430,7 @@ export default function Cards({
                   de origem na data informada. Confirme apenas se o dinheiro foi devolvido.
                 </p>
               )}
-              {editor.type !== 'card' && (
+              {editor.type !== 'card' && editor.type !== 'edit' && (
                 <label className="field">
                   {editor.type === 'pay'
                     ? 'Data do pagamento'
@@ -386,6 +456,19 @@ export default function Cards({
               <button type="button" className="btn" disabled={pending} onClick={() => setEditor(undefined)}>
                 Cancelar
               </button>
+              {editor.type === 'edit' && error && (
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={pending}
+                  onClick={() => {
+                    setEditor(undefined)
+                    setRevision((value) => value + 1)
+                  }}
+                >
+                  Recarregar cadastro
+                </button>
+              )}
               <button
                 className={'btn ' + (editor.type === 'refund' ? 'danger' : 'primary')}
                 disabled={pending}

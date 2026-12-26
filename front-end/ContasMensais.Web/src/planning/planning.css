@@ -150,6 +150,15 @@
   --progress-fill: #f1c572;
   margin: 22px 0 8px;
 }
+.p-card-settings,
+.p-bills {
+  display: grid;
+  gap: 8px;
+}
+.p-card-settings {
+  font-size: 0.78rem;
+  margin-top: 15px;
+}
 .p-bill {
   background-color: var(--soft);
 }

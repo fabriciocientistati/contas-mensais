@@ -24,6 +24,7 @@ public static partial class FinanceModule
         group.MapGet("/financeiro/resumo", Summary);
         group.MapGet("/lancamentos", ListEntries);
         group.MapGet("/lancamentos/{id:guid}", GetEntry);
+        group.MapGet("/lancamentos/{id:guid}/codigos-pagamento", GetPaymentCodes);
         group.MapGet("/lancamentos/{id:guid}/serie", SeriesPreview);
         group.MapGet("/lancamentos/{id:guid}/historico", History);
         group.MapPost("/lancamentos", CreateEntry);
@@ -37,6 +38,7 @@ public static partial class FinanceModule
         group.MapPost("/carteiras", (HttpContext ctx, AppDbContext db, WalletInput data) => SaveWallet(ctx, db, null, data));
         group.MapPut("/carteiras/{id:guid}", (HttpContext ctx, AppDbContext db, Guid id, WalletInput data) => SaveWallet(ctx, db, id, data));
         group.MapPost("/categorias", (HttpContext ctx, AppDbContext db, CategoryInput data) => SaveCategory(ctx, db, null, data));
+        group.MapGet("/categorias/regras", CategoryLearning.List);
         group.MapPut("/categorias/{id:guid}", (HttpContext ctx, AppDbContext db, Guid id, CategoryInput data) => SaveCategory(ctx, db, id, data));
     }
 

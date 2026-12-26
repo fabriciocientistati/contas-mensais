@@ -8,6 +8,7 @@ import {
   Undo2,
   CalendarDays,
   CreditCard,
+  Copy,
 } from 'lucide-react'
 import api from '../services/api'
 import {
@@ -24,7 +25,10 @@ import {
 } from '../finance'
 import { Modal, Loading } from '../ui'
 import { notify } from '../utils/notify'
-type Mode = 'new' | 'view' | 'edit' | 'pagar' | 'estornar' | 'cancelar'
+import { boletoDates, boletoSuggestedDate, parseBoleto } from '../documents/boleto'
+import { parsePix } from '../documents/pix'
+import { pixMessageDetails, suggestCategory } from '../documents/parse'
+type Mode = 'new' | 'view' | 'edit' | 'pagar' | 'estornar' | 'cancelar' | 'classificar'
 type History = {
   actorName?: string
   action: string
@@ -42,6 +46,7 @@ type Series = {
   futureCount: number
   lastDueDate: string
 }
+type PaymentCodes = { boleto: string | null; pix: string | null }
 type Props = ViewProps & {
   entry?: Entry
   quick?: boolean
@@ -65,7 +70,14 @@ export default function FormularioNovaConta({
   const [kind, setKind] = useState<Nature>(e?.kind ?? 'despesa')
   const [series, setSeries] = useState<Series>()
   const [history, setHistory] = useState<History[]>()
-  const [amount, setAmount] = useState(e ? moneyText(e.amountCents) : '')
+  const [paymentCodes, setPaymentCodes] = useState<PaymentCodes>()
+  const [codesError, setCodesError] = useState(false)
+  const [manualCode, setManualCode] = useState<'boleto' | 'pix'>()
+  const [typedAmount, setAmount] = useState<string>()
+  const [typedDescription, setDescription] = useState<string>()
+  const [selectedCategory, setCategory] = useState<string>()
+  const [typedBoleto, setBoleto] = useState<string>()
+  const [typedPix, setPix] = useState<string>()
   const [repeat, setRepeat] = useState('')
   const [paid, setPaid] = useState(false)
   const [count, setCount] = useState(2)
@@ -75,7 +87,7 @@ export default function FormularioNovaConta({
   const [requestId, setRequestId] = useState(() => crypto.randomUUID())
   const [conflict, setConflict] = useState(false)
   const period = ym(year, month)
-  const [due, setDue] = useState(e?.dueDate ?? (s.today.startsWith(period) ? s.today : period + '-01'))
+  const [selectedDue, setDue] = useState<string>()
   useEffect(() => {
     if (!e) return
     let active = true
@@ -96,19 +108,63 @@ export default function FormularioNovaConta({
       active = false
     }
   }, [e])
-  const money = moneyToCents(amount)
+  useEffect(() => {
+    if (!e || e.kind !== 'despesa' || e.cardId || e.paidDate || e.cancelled) return
+    const controller = new AbortController()
+    api
+      .get<PaymentCodes>('/lancamentos/' + e.id + '/codigos-pagamento', { signal: controller.signal })
+      .then(({ data }) => {
+        if (!controller.signal.aborted) setPaymentCodes(data)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCodesError(true)
+      })
+    return () => controller.abort()
+  }, [e])
   const income = kind === 'receita'
   const form = mode === 'new' || mode === 'edit'
   const pay = mode === 'pagar'
   const cancel = mode === 'cancelar'
   const split = repeat === 'parcelada'
+  const boletoInput = typedBoleto ?? paymentCodes?.boleto ?? ''
+  const pixInput = typedPix ?? paymentCodes?.pix ?? ''
+  const boleto = !income && boletoInput ? parseBoleto(boletoInput) : undefined
+  const pix = !income && pixInput ? parsePix(pixInput) : undefined
+  const boletoAmount = boleto?.amountCents
+  const pixAmount = pix?.amountCents
+  const amountsDisagree = boletoAmount !== undefined && pixAmount !== undefined && boletoAmount !== pixAmount
+  const suggestedAmount = split || amountsDisagree ? undefined : (boletoAmount ?? pixAmount)
+  const boletoDue = boletoSuggestedDate(boleto?.dueFactor, s.today)
+  const pixDetails = pixMessageDetails(pix?.message)
+  const suggestedDue = boletoDue || pixDetails.due
+  const description =
+    typedDescription ??
+    e?.description ??
+    (pixDetails.description || (boleto?.electricity ? 'Energia elétrica' : (pix?.merchant ?? '')))
+  const category =
+    selectedCategory ??
+    e?.categoryId ??
+    (!e && (boleto || pix)
+      ? suggestCategory(description, s.categories) ||
+        suggestCategory(boleto?.electricity ? 'Energia elétrica' : (pix?.merchant ?? ''), s.categories)
+      : '')
+  const amount =
+    typedAmount ?? (e ? moneyText(e.amountCents) : suggestedAmount ? moneyText(suggestedAmount) : '')
+  const due =
+    selectedDue ??
+    e?.dueDate ??
+    (boleto || pix ? suggestedDue : s.today.startsWith(period) ? s.today : period + '-01')
+  const money = moneyToCents(amount)
+  const dueMismatch =
+    suggestedDue && due && due !== suggestedDue && !boletoDates(boleto?.dueFactor).includes(due)
   const title = {
     new: 'Novo lançamento',
     view: 'Detalhes do lançamento',
     edit: 'Editar lançamento',
-    pagar: income ? 'Confirmar recebimento' : 'Confirmar pagamento',
+    pagar: income ? 'Confirmar recebimento' : 'Marcar como paga',
     estornar: income ? 'Desfazer recebimento' : 'Desfazer pagamento',
     cancelar: 'Cancelar lançamento',
+    classificar: 'Alterar categoria',
   }[mode]
   function go(next: Mode) {
     setError('')
@@ -124,10 +180,28 @@ export default function FormularioNovaConta({
     const walletId = data.get('wallet') || null
     if (form && (!Number.isFinite(money) || money < 1 || (split && money < count)))
       return setError('Confira o valor. Cada lançamento deve ter pelo menos um centavo.')
+    let codes: PaymentCodes | undefined
+    if (form && !income && (!e || paymentCodes)) {
+      const line = boleto?.line
+      const code = pix?.code
+      if (boletoInput.trim() && !line)
+        return setError('Confira a linha digitável ou o número do código de barras.')
+      if (pixInput.trim() && !code)
+        return setError('Confira se você colou o código Pix Copia e Cola completo.')
+      if (line || code || paymentCodes?.boleto || paymentCodes?.pix)
+        codes = { boleto: line ?? null, pix: code ?? null }
+    }
     setBusy(true)
     setError('')
     try {
-      if (form) {
+      if (mode === 'classificar' && e?.cardId && e.purchaseId) {
+        await api.put('/cartoes/' + e.cardId + '/compras/' + e.purchaseId + '/categoria', {
+          requestId,
+          entryId: e.id,
+          version: e.version,
+          categoryId: data.get('category'),
+        })
+      } else if (form) {
         const input = {
           ...base,
           description: data.get('description'),
@@ -141,6 +215,7 @@ export default function FormularioNovaConta({
           seriesKind: repeat || null,
           count: split ? count : null,
           endDate: data.get('end') || null,
+          ...(codes ? { paymentCodes: codes } : {}),
         }
         if (e) await api.put('/lancamentos/' + e.id, input)
         else await api.post('/lancamentos', input)
@@ -160,6 +235,7 @@ export default function FormularioNovaConta({
           pagar: income ? 'Recebimento registrado.' : 'Pagamento registrado.',
           estornar: 'Estorno registrado.',
           cancelar: 'Lançamento cancelado.',
+          classificar: 'Categoria atualizada e lembrada para as próximas importações.',
         }[mode],
       )
     } catch (err) {
@@ -169,6 +245,50 @@ export default function FormularioNovaConta({
       setBusy(false)
     }
   }
+  async function copyCode(type: 'boleto' | 'pix') {
+    const code = paymentCodes?.[type]
+    if (!code) return
+    try {
+      await navigator.clipboard.writeText(code)
+      setManualCode(undefined)
+      notify(type === 'pix' ? 'Pix copiado.' : 'Linha digitável copiada.')
+    } catch {
+      setManualCode(type)
+    }
+  }
+  const paymentActions = !income && e && !e.cardId && !e.paidDate && !e.cancelled && (
+    <>
+      {codesError && <p className="muted span2">Os códigos de pagamento estão indisponíveis no momento.</p>}
+      {(paymentCodes?.boleto || paymentCodes?.pix) && (
+        <div className="notice span2 payment-actions">
+          <p>Pague no app do banco. Depois, registre o pagamento aqui.</p>
+          <div className="actions">
+            {paymentCodes.boleto && (
+              <button type="button" className="btn small" onClick={() => void copyCode('boleto')}>
+                <Copy /> Copiar linha digitável
+              </button>
+            )}
+            {paymentCodes.pix && (
+              <button type="button" className="btn small" onClick={() => void copyCode('pix')}>
+                <Copy /> Copiar Pix
+              </button>
+            )}
+          </div>
+          {manualCode && (
+            <label className="field">
+              Selecione e copie {manualCode === 'pix' ? 'o código Pix' : 'a linha digitável'}
+              <textarea
+                rows={2}
+                readOnly
+                value={paymentCodes[manualCode] ?? ''}
+                onFocus={(event) => event.currentTarget.select()}
+              />
+            </label>
+          )}
+        </div>
+      )}
+    </>
+  )
   const wallet = (
     <label className="field">
       Conta financeira
@@ -279,6 +399,7 @@ export default function FormularioNovaConta({
               </>
             )}
           </dl>
+          {paymentActions}
           {error && <p className="error-text">{error}</p>}
           {history ? (
             <details>
@@ -301,10 +422,17 @@ export default function FormularioNovaConta({
           )}
           <div className="modal-footer">
             {e.cardId ? (
-              <button className="btn primary" onClick={cards}>
-                <CreditCard />
-                Ver cartões
-              </button>
+              <>
+                {e.purchaseId && !e.cancelled && !readOnly && !!s.categories.length && (
+                  <button className="btn" onClick={() => go('classificar')}>
+                    <Pencil /> Alterar categoria
+                  </button>
+                )}
+                <button className="btn primary" onClick={cards}>
+                  <CreditCard />
+                  Ver cartões
+                </button>
+              </>
             ) : (
               !e.cancelled &&
               !readOnly &&
@@ -325,7 +453,7 @@ export default function FormularioNovaConta({
                   </button>
                   <button className="btn primary" onClick={() => go('pagar')}>
                     <Check />
-                    {income ? 'Receber' : 'Pagar'}
+                    {income ? 'Receber' : 'Marcar como paga'}
                   </button>
                 </>
               ))
@@ -335,6 +463,25 @@ export default function FormularioNovaConta({
       ) : (
         <form onSubmit={submit} onChange={() => setRequestId(crypto.randomUUID())}>
           <div className="form-grid">
+            {mode === 'classificar' && e && (
+              <>
+                <label className="field span2">
+                  Categoria
+                  <select name="category" defaultValue={e.categoryId ?? ''} required>
+                    <option value="">Selecione a categoria</option>
+                    {s.categories.map((category) => (
+                      <option key={category.id} value={category.id}>
+                        {category.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="muted span2">
+                  A categoria passa a valer para todas as parcelas desta compra e será sugerida nas próximas
+                  importações da mesma descrição neste espaço.
+                </p>
+              </>
+            )}
             {form && (
               <>
                 <div className="segmented span2">
@@ -358,7 +505,8 @@ export default function FormularioNovaConta({
                     maxLength={180}
                     pattern=".*\S.*"
                     name="description"
-                    defaultValue={e?.description}
+                    value={description}
+                    onChange={(event) => setDescription(event.target.value)}
                     placeholder={income ? 'Ex. Salário' : 'Ex. Energia elétrica'}
                   />
                 </label>
@@ -385,7 +533,11 @@ export default function FormularioNovaConta({
                 </label>
                 <label className="field">
                   Categoria
-                  <select name="category" defaultValue={e?.categoryId ?? ''}>
+                  <select
+                    name="category"
+                    value={category}
+                    onChange={(event) => setCategory(event.target.value)}
+                  >
                     <option value="">Sem categoria</option>
                     {s.categories.map((c) => (
                       <option value={c.id} key={c.id}>
@@ -395,6 +547,108 @@ export default function FormularioNovaConta({
                   </select>
                 </label>
                 {wallet}
+                {!income && (!e || paymentCodes) && (
+                  <details className="span2" open={!!(paymentCodes?.boleto || paymentCodes?.pix)}>
+                    <summary>
+                      <Copy /> Códigos para pagamento
+                    </summary>
+                    <div className="payment-actions">
+                      {repeat && (
+                        <p className="muted">Os códigos ficam vinculados somente à primeira ocorrência.</p>
+                      )}
+                      {e?.seriesId && (
+                        <p className="muted">Os códigos ficam vinculados somente a esta ocorrência.</p>
+                      )}
+                      <label className="field">
+                        Linha digitável ou número do código de barras
+                        <input
+                          name="boleto"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          maxLength={96}
+                          value={boletoInput}
+                          onChange={(event) => setBoleto(event.target.value)}
+                        />
+                      </label>
+                      <label className="field">
+                        Pix Copia e Cola
+                        <textarea
+                          name="pix"
+                          rows={2}
+                          autoComplete="off"
+                          maxLength={1024}
+                          value={pixInput}
+                          onChange={(event) => setPix(event.target.value)}
+                        />
+                      </label>
+                      {amountsDisagree && (
+                        <p className="muted" role="status">
+                          O boleto e o Pix informam valores diferentes. Escolha o valor da cobrança que você
+                          vai pagar.
+                        </p>
+                      )}
+                      {((pixDetails.description && pixDetails.description !== description) ||
+                        dueMismatch ||
+                        (!split &&
+                          ((boletoAmount && boletoAmount !== money) ||
+                            (pixAmount && pixAmount !== money)))) && (
+                        <div className="actions">
+                          {pixDetails.description && pixDetails.description !== description && (
+                            <button
+                              className="btn small"
+                              type="button"
+                              onClick={() => {
+                                setDescription(pixDetails.description)
+                                setRequestId(crypto.randomUUID())
+                              }}
+                            >
+                              Usar mensagem do Pix
+                            </button>
+                          )}
+                          {(['Boleto', 'Pix'] as const).map((label) => {
+                            const cents = label === 'Boleto' ? boletoAmount : pixAmount
+                            if (split || !cents || cents === money) return null
+                            return (
+                              <button
+                                key={label}
+                                className="btn small"
+                                type="button"
+                                onClick={() => {
+                                  setAmount(moneyText(cents))
+                                  setRequestId(crypto.randomUUID())
+                                }}
+                              >
+                                Usar {brl(cents)} do {label}
+                              </button>
+                            )
+                          })}
+                          {dueMismatch && (
+                            <button
+                              className="btn small"
+                              type="button"
+                              onClick={() => {
+                                setDue(suggestedDue)
+                                setRequestId(crypto.randomUUID())
+                              }}
+                            >
+                              Usar vencimento {dateLabel(suggestedDue)} do {boletoDue ? 'boleto' : 'Pix'}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                      {(boleto || pix) && !suggestedDue && !due && (
+                        <p className="muted">Informe o vencimento da cobrança.</p>
+                      )}
+                      {(boleto || pix) && !boletoAmount && !pixAmount && !money && (
+                        <p className="muted">O código não informa o valor. Preencha o valor da cobrança.</p>
+                      )}
+                    </div>
+                  </details>
+                )}
+                {form && codesError && (
+                  <p className="muted span2">Os códigos de pagamento estão indisponíveis no momento.</p>
+                )}
                 {!e && (
                   <>
                     <label className="field span2">
@@ -479,6 +733,7 @@ export default function FormularioNovaConta({
               ) : (
                 noWallet
               ))}
+            {pay && paymentActions}
             {mode === 'estornar' && e && (
               <>
                 <p className="span2 muted">

@@ -11,7 +11,7 @@ public static partial class FinanceModule
         db.Set<Entry>().Where(e => e.OwnerId == owner);
 
     public static IQueryable<Entry> Filter(IQueryable<Entry> entries, DateOnly today, string? q,
-        string? kind, string? status, Guid? categoryId, Guid? walletId)
+        string? kind, string? status, Guid? categoryId, Guid? walletId, string? paymentMode = null, Guid? cardId = null)
     {
         if (!string.IsNullOrWhiteSpace(q))
         {
@@ -21,6 +21,14 @@ public static partial class FinanceModule
         if (!string.IsNullOrEmpty(kind)) entries = entries.Where(e => e.Kind == kind);
         if (categoryId.HasValue) entries = entries.Where(e => e.CategoryId == categoryId);
         if (walletId.HasValue) entries = entries.Where(e => (e.PaidWalletId ?? e.WalletId) == walletId);
+        if (cardId.HasValue) entries = entries.Where(e => e.CardId == cardId);
+        entries = paymentMode switch
+        {
+            "parcelada" => entries.Where(e => e.Kind == "despesa" && e.InstallmentCount > 1),
+            "credito-avista" => entries.Where(e => e.CardId != null && (e.InstallmentCount == null || e.InstallmentCount == 1)),
+            "sem-cartao" => entries.Where(e => e.Kind == "despesa" && e.CardId == null),
+            _ => entries
+        };
 
         return status switch
         {
@@ -34,16 +42,18 @@ public static partial class FinanceModule
     }
 
     private static async Task<IResult> ListEntries(HttpContext ctx, AppDbContext db, int ano, int mes,
-        string? q, string? kind, string? status, Guid? categoryId, Guid? walletId, int page = 1, int pageSize = 50)
+        string? q, string? kind, string? status, Guid? categoryId, Guid? walletId, string? paymentMode, Guid? cardId,
+        int page = 1, int pageSize = 50)
     {
         if (!Period(ano, mes) || q?.Length > 180 || page is < 1 or > 1_000_000 || pageSize is < 1 or > 200 ||
             kind is not (null or "" or "receita" or "despesa") ||
+            !ValidPaymentMode(paymentMode) ||
             status is not (null or "" or "aberto" or "vencido" or "pago" or "cancelado"))
             return Invalid("Confira o período, a paginação e os filtros.");
         var start = new DateOnly(ano, mes, 1);
         var end = start.AddMonths(1);
         var entries = Filter(Entries(db, FinanceAccess.Owner(ctx)).AsNoTracking()
-            .Where(e => e.DueDate >= start && e.DueDate < end), Today(ctx), q, kind, status, categoryId, walletId);
+            .Where(e => e.DueDate >= start && e.DueDate < end), Today(ctx), q, kind, status, categoryId, walletId, paymentMode, cardId);
         var totals = await entries.GroupBy(_ => 1).Select(g => new
         {
             Total = g.Count(),
@@ -57,6 +67,8 @@ public static partial class FinanceModule
             items, total = totals?.Total ?? 0, incomeCents = totals?.Income ?? 0L, expenseCents = totals?.Expense ?? 0L
         });
     }
+
+    public static bool ValidPaymentMode(string? paymentMode) => paymentMode is null or "" or "parcelada" or "credito-avista" or "sem-cartao";
 
     private static async Task<IResult> GetEntry(HttpContext ctx, AppDbContext db, Guid id)
     {

@@ -96,6 +96,78 @@ public sealed class FinanceTests
     }
 
     [Fact]
+    public async Task CodigosDePagamentoFicamNaOcorrenciaEPermitemRegistrarPagamentoSeparado()
+    {
+        await using var api = new ApiPrivadaFactory();
+        await api.InicializarAsync();
+        using var c = await api.EntrarAsync(Comum);
+        using var other = await api.EntrarAsync(Gestor);
+        const string boleto = "00191234546789012345767890123457116850000017940";
+        const string pix = "00020126390014BR.GOV.BCB.PIX0117teste@example.org53039865406179.405802BR5917ENERGIA DE ENSAIO6009SAO PAULO62070503***63047758";
+        var today = Today();
+        var walletId = Id(await Wallet(c));
+        var input = new
+        {
+            kind = "despesa", description = "Conta de energia fictícia", amountCents = 17940,
+            dueDate = today, walletId, requestId = Guid.NewGuid(),
+            paymentCodes = new { boleto, pix }
+        };
+        var entry = await Post(c, "/lancamentos", input);
+        var path = $"/lancamentos/{Id(entry)}";
+        var codesPath = path + "/codigos-pagamento";
+        using var response = await c.GetAsync(codesPath);
+        response.EnsureSuccessStatusCode();
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        var codes = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(boleto, codes.GetProperty("boleto").GetString());
+        Assert.Equal(pix, codes.GetProperty("pix").GetString());
+        await Read(other.GetAsync(codesPath), HttpStatusCode.NotFound);
+        Assert.DoesNotContain("paymentCodes", entry.GetRawText());
+        Assert.DoesNotContain(pix, (await Read(c.GetAsync($"/lancamentos?{Period(today)}"))).GetRawText());
+        Assert.DoesNotContain(boleto, (await Read(c.GetAsync(path + "/historico"))).GetRawText());
+
+        var updated = await Read(c.PutAsJsonAsync(path, new
+        {
+            input.kind, input.description, input.amountCents, input.dueDate, input.walletId,
+            requestId = Guid.NewGuid(), scope = "one", version = Version(entry)
+        }));
+        Assert.Equal(boleto, (await Read(c.GetAsync(codesPath))).GetProperty("boleto").GetString());
+        var paid = await Post(c, path + "/pagar", new { version = Version(updated), walletId, date = today, requestId = Guid.NewGuid() });
+        Assert.Equal(today.ToString("yyyy-MM-dd"), paid.GetProperty("paidDate").GetString());
+        Assert.Equal(JsonValueKind.Null, (await Read(c.GetAsync(codesPath))).GetProperty("boleto").ValueKind);
+        var undone = await Post(c, path + "/estornar", new { version = Version(paid), requestId = Guid.NewGuid() });
+        Assert.Equal(pix, (await Read(c.GetAsync(codesPath))).GetProperty("pix").GetString());
+        await Read(c.PutAsJsonAsync(path, new
+        {
+            input.kind, input.description, input.amountCents, input.dueDate, input.walletId,
+            requestId = Guid.NewGuid(), scope = "one", version = Version(undone), paymentCodes = new { }
+        }));
+        Assert.Equal(JsonValueKind.Null, (await Read(c.GetAsync(codesPath))).GetProperty("pix").ValueKind);
+
+        await Post(c, "/lancamentos", input with
+        {
+            requestId = Guid.NewGuid(), paymentCodes = new { boleto = "9" + boleto[1..], pix }
+        }, HttpStatusCode.BadRequest);
+        await Post(c, "/lancamentos", input with
+        {
+            requestId = Guid.NewGuid(), paymentCodes = new { boleto, pix = pix.Replace("179.40", "180.40") }
+        }, HttpStatusCode.BadRequest);
+        const string utility = "838200000010794012345671890123456785901234567894";
+        var recurring = await Post(c, "/lancamentos", new
+        {
+            description = "Energia mensal fictícia", input.kind, input.amountCents, input.dueDate, input.walletId,
+            seriesKind = "recorrente", endDate = today.AddMonths(1), requestId = Guid.NewGuid(),
+            paymentCodes = new { boleto = utility }
+        });
+        var monthAfter = await Read(c.GetAsync($"/lancamentos?{Period(today.AddMonths(1))}&q=Energia%20mensal"));
+        var next = Assert.Single(monthAfter.GetProperty("items").EnumerateArray());
+        Assert.Equal(utility, (await Read(c.GetAsync($"/lancamentos/{Id(recurring)}/codigos-pagamento")))
+            .GetProperty("boleto").GetString());
+        Assert.Equal(JsonValueKind.Null, (await Read(c.GetAsync($"/lancamentos/{Id(next)}/codigos-pagamento")))
+            .GetProperty("boleto").ValueKind);
+    }
+
+    [Fact]
     public async Task SemAssociacaoNemOAdministradorPodeVerOuUsarOsRegistrosDoOutro()
     {
         await using var api = new ApiPrivadaFactory();

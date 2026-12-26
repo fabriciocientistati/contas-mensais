@@ -17,15 +17,17 @@ public static partial class PlanningModule
         string Category, string Wallet, DateOnly? Payment, string Status, string Origin, string Portion);
 
     private static async Task<IResult> Export(HttpContext ctx, AppDbContext db, string format,
-        int ano, int mes, string? q, string? kind, string? status, Guid? categoryId, Guid? walletId)
+        int ano, int mes, string? q, string? kind, string? status, Guid? categoryId, Guid? walletId,
+        string? paymentMode, Guid? cardId)
     {
-        if (format is not ("csv" or "pdf") || !ValidMonth(ano, mes)) return Invalid("Informe um formato e um mês válidos.");
+        if (format is not ("csv" or "pdf") || !ValidMonth(ano, mes) || !FinanceModule.ValidPaymentMode(paymentMode))
+            return Invalid("Confira o formato, o mês e a forma de compra.");
         var owner = FinanceAccess.Owner(ctx);
         var first = new DateOnly(ano, mes, 1);
         var end = first.AddMonths(1);
         var today = FinanceModule.Today(ctx);
         var month = db.Set<Entry>().AsNoTracking().Where(x => x.OwnerId == owner && x.DueDate >= first && x.DueDate < end);
-        var query = FinanceModule.Filter(month, today, q, kind, status, categoryId, walletId);
+        var query = FinanceModule.Filter(month, today, q, kind, status, categoryId, walletId, paymentMode, cardId);
         var categories = await db.Set<Category>().Where(x => x.OwnerId == owner).ToDictionaryAsync(x => x.Id, x => x.Name);
         var wallets = await db.Set<Wallet>().Where(x => x.OwnerId == owner).ToDictionaryAsync(x => x.Id, x => x.Name);
         var items = new List<ReportRow>();

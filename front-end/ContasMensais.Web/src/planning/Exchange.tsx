@@ -5,6 +5,8 @@ import api from '../services/api'
 import { Modal } from '../ui'
 import { notify } from '../utils/notify'
 import { useSubmission } from './useSubmission'
+import { isPicPayCsv, readPicPayCsv, type PicPaySource } from '../documents/picpay'
+import { DocumentImport, PicPayImport } from '../documents/DocumentImport'
 import './planning.css'
 
 type Row = {
@@ -49,6 +51,7 @@ export default function Exchange({
   const [opened, setOpened] = useState(false)
   const [loading, setLoading] = useState(false)
   const [preview, setPreview] = useState<Preview>()
+  const [picpay, setPicpay] = useState<PicPaySource>()
   const { save, pending, error, setError } = useSubmission(() => {
     close()
     refresh()
@@ -100,6 +103,12 @@ export default function Exchange({
     setError('')
     try {
       const content = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
+      if (isPicPayCsv(content)) {
+        const source = await readPicPayCsv(content, file.name)
+        close()
+        setPicpay(source)
+        return
+      }
       const result = await api.post<Pick<Preview, 'previewId' | 'rows'>>('/importacao/previa', {
         content,
         walletId,
@@ -147,8 +156,20 @@ export default function Exchange({
       {!readOnly && (
         <button type="button" className="btn small" disabled={busy} onClick={() => setOpened(true)}>
           <Upload />
-          Importar
+          Importar CSV
         </button>
+      )}
+      <DocumentImport summary={summary} year={year} month={month} refresh={refresh} readOnly={readOnly} />
+      {picpay && !readOnly && (
+        <PicPayImport
+          source={picpay}
+          close={() => setPicpay(undefined)}
+          summary={summary}
+          year={year}
+          month={month}
+          refresh={refresh}
+          readOnly={readOnly}
+        />
       )}
       {opened && !readOnly && (
         <Modal
@@ -159,6 +180,9 @@ export default function Exchange({
           <form onSubmit={validate}>
             {!preview ? (
               <>
+                <p className="muted">
+                  Você pode usar o CSV original do PicPay. Para os demais arquivos, use o modelo abaixo.
+                </p>
                 <p className="muted">
                   Use CSV em UTF-8, separado por ponto e vírgula, com até 250 lançamentos individuais e 512
                   KB. O arquivo deve começar com data, tipo, descrição e valor. Use receita ou despesa, data
@@ -173,6 +197,7 @@ export default function Exchange({
                     Arquivo CSV
                     <input type="file" name="file" accept=".csv,text/csv" required />
                   </label>
+                  <small className="span2 muted">Os padrões abaixo valem para o CSV do modelo.</small>
                   <label className="field">
                     Conta padrão
                     <select name="wallet">

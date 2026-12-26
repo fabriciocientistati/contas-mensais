@@ -12,6 +12,16 @@ const proxy = {
 export default defineConfig({
   server: { host: '127.0.0.1', port: 3000, proxy },
   preview: { host: '127.0.0.1', proxy },
+  build: {
+    rollupOptions: {
+      output: {
+        assetFileNames: (asset) =>
+          asset.names.includes('por.traineddata.gz')
+            ? 'assets/ocr-v7/por.traineddata.gz'
+            : 'assets/[name]-[hash][extname]',
+      },
+    },
+  },
   plugins: [
     react(),
     VitePWA({
@@ -20,6 +30,7 @@ export default defineConfig({
       workbox: {
         navigateFallbackDenylist: [/^\/api\//, /^\/_local/],
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        globIgnores: ['**/tesseract-core-*', '**/pdf.worker-*', '**/worker.min-*'],
         cleanupOutdatedCaches: true,
       },
       manifest: {

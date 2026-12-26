@@ -15,7 +15,7 @@ type Props = ViewProps & {
   offline: boolean
 }
 const pageSize = 20
-const empty = { q: '', status: '', kind: '', categoryId: '', walletId: '' }
+const empty = { q: '', status: '', kind: '', categoryId: '', walletId: '', paymentMode: '', cardId: '' }
 export default function ListaContas(props: Props) {
   const { summary: s, month, year, readOnly, refresh, inspect, create, initialCategory, offline } = props
   const [search, setSearch] = useState('')
@@ -30,6 +30,8 @@ export default function ListaContas(props: Props) {
   const [extend, setExtend] = useState(false)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
+  const [cards, setCards] = useState<{ id: string; name: string }[]>([])
+  const [cardOptionsUnavailable, setCardOptionsUnavailable] = useState(false)
   const [requestId, setRequestId] = useState(() => crypto.randomUUID())
   const params = useMemo(
     () =>
@@ -66,10 +68,28 @@ export default function ListaContas(props: Props) {
       active = false
     }
   }, [s, params, page, offline])
+  useEffect(() => {
+    if (offline) return
+    const controller = new AbortController()
+    api
+      .get<{ id: string; name: string }[]>('/cartoes/opcoes', { signal: controller.signal })
+      .then(({ data }) => {
+        setCards(data)
+        setCardOptionsUnavailable(false)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCardOptionsUnavailable(true)
+      })
+    return () => controller.abort()
+  }, [offline])
   function filter(k: keyof typeof empty, value: string) {
     setPage(1)
     setResult(undefined)
-    setFilters({ ...filters, [k]: value })
+    setFilters((current) => ({
+      ...current,
+      [k]: value,
+      ...(k === 'paymentMode' && value === 'sem-cartao' ? { cardId: '' } : {}),
+    }))
   }
   function turn(next: number) {
     setPage(next)
@@ -133,6 +153,29 @@ export default function ListaContas(props: Props) {
             <option value="">Todos os tipos</option>
             <option value="despesa">Despesas</option>
             <option value="receita">Receitas</option>
+          </select>
+          <select
+            aria-label="Forma de compra"
+            value={filters.paymentMode}
+            onChange={(e) => filter('paymentMode', e.target.value)}
+          >
+            <option value="">Todas as formas</option>
+            <option value="parcelada">Parceladas</option>
+            <option value="credito-avista">Crédito à vista</option>
+            <option value="sem-cartao">Despesas sem cartão</option>
+          </select>
+          <select
+            aria-label="Cartão"
+            value={filters.cardId}
+            disabled={filters.paymentMode === 'sem-cartao' || cardOptionsUnavailable}
+            onChange={(e) => filter('cardId', e.target.value)}
+          >
+            <option value="">{cardOptionsUnavailable ? 'Cartões indisponíveis' : 'Todos os cartões'}</option>
+            {cards.map(({ id, name }) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
           </select>
           <select
             aria-label="Situação"

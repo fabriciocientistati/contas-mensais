@@ -1,0 +1,843 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Barcode, Camera, FileScan, FileText, Plus } from 'lucide-react'
+import { brl, dateLabel, errorMessage, moneyText, moneyToCents, type ViewProps } from '../finance'
+import api from '../services/api'
+import { Modal } from '../ui'
+import { notify } from '../utils/notify'
+import {
+  boletoDraft,
+  documentRequestId,
+  identify,
+  merchantKey,
+  parseDocument,
+  pixDraft,
+  suggestCategory,
+  type CategoryRule,
+  type DocumentKind,
+  type DocumentRow,
+} from './parse'
+import { suggestPicPayCard, suggestPicPayCategory, type PicPaySource } from './picpay'
+import type { PixDetails } from './pix'
+import { parseBoleto, type BoletoDetails } from './boleto'
+import './documents.css'
+
+type CardBrief = { id: string; name: string }
+type Draft = Omit<DocumentRow, 'cents'> & {
+  id: number
+  value: string
+  categoryId: string
+  selected: boolean
+  cardEnding?: string
+  bankCategory?: string
+  sourceLine?: number
+  categoryEdited?: boolean
+  rememberCategory?: boolean
+}
+const rowLimit = 60
+const pageSize = 12
+const blankRow = { description: '', date: '', cents: 0, count: 1, first: 1 }
+
+function Review({
+  summary,
+  year,
+  month,
+  refresh,
+  close,
+  picpay,
+}: ViewProps & { close: () => void; picpay?: PicPaySource }) {
+  const [document, setDocument] = useState<{
+    text: string
+    fingerprint: string
+    name: string
+    pix?: PixDetails
+    boleto?: BoletoDetails
+    codeOnly?: boolean
+  }>()
+  const [boletoInput, setBoletoInput] = useState('')
+  const [boletoNotice, setBoletoNotice] = useState('')
+  const [pixNotice, setPixNotice] = useState('')
+  const [kind, setKind] = useState<DocumentKind>(picpay ? 'card' : 'boleto')
+  const [rows, setRows] = useState<Draft[]>(
+    () =>
+      picpay?.rows.map((row, id) => ({
+        ...row,
+        id,
+        value: moneyText(row.cents),
+        selected: true,
+        sourceLine: row.line,
+        categoryId: suggestPicPayCategory(row, summary.categories),
+      })) ?? [],
+  )
+  const [invoice, setInvoice] = useState(!!picpay)
+  const [due, setDue] = useState('')
+  const [skipped, setSkipped] = useState(0)
+  const [cardId, setCardId] = useState('')
+  const [cards, setCards] = useState<CardBrief[]>([])
+  const [cardsError, setCardsError] = useState('')
+  const [saved, setSaved] = useState<number[]>([])
+  const [failed, setFailed] = useState<Record<number, string>>({})
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [page, setPage] = useState(0)
+  const [mappedCards, setMappedCards] = useState<Record<string, string>>({})
+  const [remembered, setRemembered] = useState<Map<string, string>>(new Map())
+  const [rulesUnavailable, setRulesUnavailable] = useState(false)
+  const abort = useRef<AbortController | null>(null)
+  const card = kind === 'card'
+  const selected = rows.filter((row) => row.selected && !saved.includes(row.id))
+  const hadResults = saved.length > 0
+  const disabled = !!busy
+  const endings = [...new Set(picpay?.rows.map((row) => row.cardEnding))].sort()
+  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize))
+  const visibleRows = picpay ? rows.slice(page * pageSize, (page + 1) * pageSize) : rows
+  const source = picpay ?? document
+  const missingCategory = selected.filter((row) => !row.categoryId).length
+
+  function destination(row: Draft) {
+    if (!picpay || !row.cardEnding) return cardId
+    return mappedCards[row.cardEnding] ?? suggestPicPayCard(row.cardEnding, cards)
+  }
+
+  useEffect(() => () => abort.current?.abort(), [])
+  useEffect(() => {
+    const controller = new AbortController()
+    api
+      .get<CategoryRule[]>('/categorias/regras', { signal: controller.signal })
+      .then(({ data }) => {
+        if (controller.signal.aborted) return
+        const byMerchant = new Map(data.map((rule) => [merchantKey(rule.description), rule.categoryId]))
+        setRemembered(byMerchant)
+        setRows((current) =>
+          current.map((row) => {
+            const categoryId = byMerchant.get(merchantKey(row.description))
+            return !row.categoryEdited && categoryId ? { ...row, categoryId } : row
+          }),
+        )
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setRulesUnavailable(true)
+      })
+    return () => controller.abort()
+  }, [])
+  useEffect(() => {
+    if (!card) return
+    const controller = new AbortController()
+    api
+      .get<CardBrief[]>('/cartoes', { params: { ano: year, mes: month }, signal: controller.signal })
+      .then(({ data }) => {
+        setCards(data)
+        setCardsError('')
+        if (data.length === 1) setCardId(data[0].id)
+      })
+      .catch((reason) => {
+        if (!controller.signal.aborted) setCardsError(errorMessage(reason))
+      })
+    return () => controller.abort()
+  }, [card, year, month])
+
+  function suggestions(text: string, type: DocumentKind, pix?: PixDetails, boleto?: BoletoDetails) {
+    const result = parseDocument(text, type, summary.today)
+    if (result.rows.length > rowLimit)
+      throw new Error('Foram encontradas mais de 60 linhas. Separe o documento em arquivos menores.')
+    const invoiceDetected = type === 'card' && (result.rows.length > 0 || /fatura/i.test(text))
+    const boletoSuggestion =
+      type === 'boleto' && boleto ? boletoDraft(text, summary.today, boleto, pix) : undefined
+    const pixSuggestion = type === 'boleto' && pix && !boleto ? pixDraft(text, summary.today, pix) : undefined
+    const suggestion = boletoSuggestion ?? pixSuggestion
+    const candidates = suggestion
+      ? [suggestion.row]
+      : type === 'card' && !invoiceDetected
+        ? parseDocument(text, 'expense', summary.today).rows
+        : result.rows
+    setPixNotice(
+      pixSuggestion
+        ? [
+            'QR Code Pix identificado.',
+            pixSuggestion.differentAmount && 'Os valores lidos divergem. Confira o valor no documento.',
+            pixSuggestion.differentDate && 'As datas lidas divergem. Confira o vencimento no documento.',
+            pixSuggestion.dateFromPix && 'O vencimento foi sugerido pela mensagem do Pix.',
+          ]
+            .filter(Boolean)
+            .join(' ')
+        : '',
+    )
+    setBoletoNotice(
+      boletoSuggestion
+        ? [
+            'Código do boleto identificado.',
+            boletoSuggestion.differentAmount && 'Os valores lidos divergem. Confira o valor no documento.',
+            boletoSuggestion.differentDate && 'As datas lidas divergem. Confira o vencimento no documento.',
+            boletoSuggestion.dateFromCode && 'Confira no boleto a data sugerida pelo código.',
+            boletoSuggestion.dateFromPix && 'O vencimento foi sugerido pela mensagem do Pix.',
+          ]
+            .filter(Boolean)
+            .join(' ')
+        : '',
+    )
+    setKind(type)
+    setDue(result.due)
+    setSkipped(result.skipped)
+    setInvoice(invoiceDetected)
+    setRows(
+      (candidates.length ? candidates : [blankRow]).map((row, id) => ({
+        ...row,
+        value: row.cents > 0 ? moneyText(row.cents) : '',
+        id,
+        categoryId:
+          remembered.get(merchantKey(row.description)) ||
+          suggestCategory(row.description, summary.categories) ||
+          (suggestion
+            ? suggestCategory(result.rows[0]?.description ?? '', summary.categories) ||
+              suggestCategory(
+                boleto?.electricity ? 'Energia elétrica' : (pix?.merchant ?? ''),
+                summary.categories,
+              )
+            : ''),
+        selected: true,
+      })),
+    )
+  }
+
+  function reviewBoleto(event: FormEvent) {
+    event.preventDefault()
+    if (disabled) return
+    const boleto = parseBoleto(boletoInput)
+    if (!boleto) {
+      setError(
+        'Código inválido. Confira os 47 ou 48 números da linha digitável ou os 44 do código de barras.',
+      )
+      return
+    }
+    setError('')
+    suggestions('', 'boleto', undefined, boleto)
+    setDocument({ text: '', fingerprint: '', name: 'Boleto informado por código', boleto, codeOnly: true })
+    setBoletoInput('')
+  }
+
+  async function scan(file?: File) {
+    if (!file || disabled) return
+    const controller = new AbortController()
+    abort.current?.abort()
+    abort.current = controller
+    setError('')
+    setBusy('Preparando o documento…')
+    try {
+      const { readDocument } = await import('./read')
+      const result = await readDocument(
+        file,
+        (label) => {
+          if (!controller.signal.aborted) setBusy(label)
+        },
+        controller.signal,
+      )
+      if (controller.signal.aborted) return
+      suggestions(
+        result.text,
+        identify(result.text, !!(result.pix || result.boleto)),
+        result.pix,
+        result.boleto,
+      )
+      setDocument({ ...result, name: file.name })
+      setSaved([])
+      setFailed({})
+    } catch (reason) {
+      if (!controller.signal.aborted)
+        setError(reason instanceof Error ? reason.message : 'Não foi possível ler o documento.')
+    } finally {
+      if (!controller.signal.aborted) setBusy('')
+    }
+  }
+
+  function patch(id: number, change: Partial<Draft>) {
+    setRows((list) => list.map((row) => (row.id === id ? { ...row, ...change } : row)))
+  }
+
+  function changeCategory(id: number, categoryId: string) {
+    setRows((current) => {
+      const selected = current.find((row) => row.id === id)
+      if (!selected) return current
+      const merchant = merchantKey(selected.description)
+      return current.map((row) => {
+        if (row.id === id) return { ...row, categoryId, categoryEdited: true, rememberCategory: !!categoryId }
+        if (
+          categoryId &&
+          merchant.length >= 2 &&
+          merchantKey(row.description) === merchant &&
+          !row.categoryEdited &&
+          !saved.includes(row.id)
+        )
+          return { ...row, categoryId, categoryEdited: true }
+        return row
+      })
+    })
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!source || disabled || !selected.length) return
+    if (card && invoice && !due) {
+      setError('Informe o vencimento da fatura.')
+      return
+    }
+    if (card && selected.some((row) => !destination(row))) {
+      setError(
+        picpay ? 'Escolha o cartão para cada final com compras selecionadas.' : 'Escolha o cartão da compra.',
+      )
+      return
+    }
+    const badRow = selected.find(
+      (row) =>
+        !row.description.trim() ||
+        !row.date ||
+        !(moneyToCents(row.value) > 0) ||
+        !Number.isInteger(row.count) ||
+        row.count < 1 ||
+        row.count > 120 ||
+        (card && (!row.categoryId || row.date > summary.today)) ||
+        (card &&
+          invoice &&
+          (!Number.isInteger(row.first) || row.first < 1 || row.first > row.count || due < row.date)),
+    )
+    if (badRow) {
+      if (picpay) setPage(Math.floor(badRow.id / pageSize))
+      setError(
+        (badRow.sourceLine ? 'Linha ' + badRow.sourceLine + '. ' : '') +
+          'Revise data, valor, categoria e parcelas deste lançamento.',
+      )
+      return
+    }
+    setError('')
+    setFailed({})
+    let count = 0
+    for (const [index, row] of selected.entries()) {
+      setBusy('Registrando ' + (index + 1) + ' de ' + selected.length + '…')
+      try {
+        const cents = moneyToCents(row.value)
+        const targetCard = destination(row)
+        const requestId = await documentRequestId(
+          !card && document?.boleto ? 'boleto:' + document.boleto.barcode : source.fingerprint,
+          row.sourceLine ?? row.id,
+          card ? targetCard : 'despesa',
+        )
+        if (card) {
+          await api.post('/cartoes/' + targetCard + '/compras', {
+            requestId,
+            description: row.description.trim(),
+            categoryId: row.categoryId,
+            amountCents: invoice ? cents * row.count : cents,
+            purchaseDate: row.date,
+            count: row.count,
+            ...(row.rememberCategory ? { rememberCategory: true } : {}),
+            ...(invoice ? { invoiceDue: due, firstInstallment: row.first } : {}),
+          })
+        } else {
+          await api.post('/lancamentos', {
+            requestId,
+            kind: 'despesa',
+            description: row.description.trim(),
+            dueDate: row.date,
+            amountCents: cents,
+            categoryId: row.categoryId || null,
+            fromDocument: true,
+            ...(kind === 'boleto' && (document?.boleto || document?.pix)
+              ? {
+                  paymentCodes: { boleto: document.boleto?.line, pix: document.pix?.code },
+                }
+              : {}),
+            ...(row.rememberCategory ? { rememberCategory: true } : {}),
+            ...(row.count > 1 ? { seriesKind: 'parcelada', count: row.count } : {}),
+          })
+        }
+        count++
+        setSaved((previous) => [...previous, row.id])
+      } catch (reason) {
+        if ((reason as { code?: string }).code === 'ERR_CANCELED') return
+        setFailed((previous) => ({ ...previous, [row.id]: errorMessage(reason) }))
+      }
+    }
+    setBusy('')
+    if (count) refresh()
+    if (count === selected.length)
+      notify(count === 1 ? 'Lançamento registrado.' : count + ' compras registradas.')
+  }
+
+  return (
+    <Modal
+      title={picpay ? 'Conferir fatura do PicPay' : 'Lançar de foto ou PDF'}
+      wide
+      className="document-import"
+      onClose={() => !disabled && close()}
+    >
+      <div className="document-stack">
+        {!source ? (
+          <>
+            <div className="document-drop">
+              <FileScan size={28} />
+              <strong>Adicionar documento</strong>
+              <span>Foto ou PDF de conta com Pix, boleto ou fatura. Até 15 MB.</span>
+              <div className="document-sources">
+                <label className="btn">
+                  <FileText size={16} /> Escolher arquivo
+                  <input
+                    aria-label="Escolher arquivo"
+                    type="file"
+                    accept="application/pdf,image/jpeg,image/png,image/webp"
+                    disabled={disabled}
+                    onChange={(event) => {
+                      void scan(event.currentTarget.files?.[0])
+                      event.currentTarget.value = ''
+                    }}
+                  />
+                </label>
+                <label className="btn">
+                  <Camera size={16} /> Tirar foto
+                  <input
+                    aria-label="Tirar foto"
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    capture="environment"
+                    disabled={disabled}
+                    onChange={(event) => {
+                      void scan(event.currentTarget.files?.[0])
+                      event.currentTarget.value = ''
+                    }}
+                  />
+                </label>
+              </div>
+            </div>
+            <form className="document-stack document-code" onSubmit={reviewBoleto}>
+              <label className="field">
+                Linha digitável ou número do código de barras
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={96}
+                  placeholder="Cole ou digite os números do boleto"
+                  value={boletoInput}
+                  disabled={disabled}
+                  onChange={(event) => setBoletoInput(event.target.value)}
+                />
+              </label>
+              <button className="btn" type="submit" disabled={disabled || !boletoInput.trim()}>
+                <Barcode size={16} /> Ler código do boleto
+              </button>
+            </form>
+          </>
+        ) : (
+          <form className="document-stack" onSubmit={submit}>
+            <p className="document-file">
+              <FileText size={17} /> <span>{source.name}</span>
+            </p>
+            <p className="muted">Confira as sugestões. Só as linhas selecionadas serão registradas.</p>
+            {boletoNotice && (
+              <p className="muted" role="status">
+                {boletoNotice}
+              </p>
+            )}
+            {pixNotice && (
+              <p className="muted" role="status">
+                {pixNotice}
+              </p>
+            )}
+            <p className="muted">
+              {rulesUnavailable
+                ? 'Não foi possível carregar as categorias lembradas. Você pode revisar as sugestões.'
+                : 'Ao registrar, o app lembra as categorias que você corrigir por compra neste espaço.'}
+            </p>
+            <div className="document-grid">
+              {!picpay && document && (
+                <label className="field">
+                  Tipo do documento
+                  <select
+                    value={kind}
+                    disabled={disabled || hadResults || document.codeOnly}
+                    onChange={(event) => {
+                      try {
+                        suggestions(
+                          document.text,
+                          event.target.value as DocumentKind,
+                          document.pix,
+                          document.boleto,
+                        )
+                      } catch (reason) {
+                        setError((reason as Error).message)
+                      }
+                    }}
+                  >
+                    <option value="boleto">
+                      {document.pix && !document.boleto ? 'Conta avulsa com Pix' : 'Boleto'}
+                    </option>
+                    <option value="card">Cartão de crédito</option>
+                    <option value="expense">Recibo ou outra despesa</option>
+                  </select>
+                </label>
+              )}
+              {card && !picpay && (
+                <label className="field">
+                  Cartão deste espaço
+                  <select
+                    value={cardId}
+                    disabled={disabled || hadResults}
+                    onChange={(event) => setCardId(event.target.value)}
+                  >
+                    <option value="">Selecione o cartão</option>
+                    {cards.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </select>
+                  {!cards.length && (
+                    <small>{cardsError || 'Para registrar compras, cadastre o cartão em Cartões.'}</small>
+                  )}
+                </label>
+              )}
+              {card && !picpay && (
+                <label className="document-check">
+                  <input
+                    type="checkbox"
+                    checked={invoice}
+                    disabled={disabled || hadResults}
+                    onChange={(event) => setInvoice(event.target.checked)}
+                  />
+                  O documento é uma fatura
+                </label>
+              )}
+              {card && invoice && (
+                <label className="field">
+                  Vencimento da fatura
+                  <input
+                    type="date"
+                    min="1900-01-01"
+                    max="2190-12-31"
+                    value={due}
+                    disabled={disabled || hadResults}
+                    onChange={(event) => setDue(event.target.value)}
+                  />
+                </label>
+              )}
+            </div>
+            {picpay && (
+              <>
+                <p className="muted">
+                  Associe os finais da fatura aos cartões cadastrados. Escolha o mesmo cartão para os finais
+                  que fazem parte da mesma fatura.
+                </p>
+                <div className="document-grid">
+                  {endings.map((ending) => (
+                    <label className="field" key={ending}>
+                      Cartão para final {ending}
+                      <select
+                        value={mappedCards[ending] ?? suggestPicPayCard(ending, cards)}
+                        disabled={
+                          disabled || rows.some((row) => row.cardEnding === ending && saved.includes(row.id))
+                        }
+                        onChange={(event) => {
+                          const value = event.target.value
+                          setMappedCards((previous) => ({ ...previous, [ending]: value }))
+                        }}
+                      >
+                        <option value="">Selecione o cartão</option>
+                        {cards.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ))}
+                </div>
+                {!cards.length && (
+                  <p className="muted">
+                    {cardsError || 'Cadastre um cartão neste espaço para importar as compras.'}
+                  </p>
+                )}
+                {(picpay.skipped > 0 || picpay.issues.length > 0) && (
+                  <div className="notice">
+                    {picpay.skipped > 0 && (
+                      <p>
+                        {picpay.skipped} pagamento(s), crédito(s) ou estorno(s) ficaram fora da importação.
+                      </p>
+                    )}
+                    {picpay.issues.length > 0 && (
+                      <details>
+                        <summary>
+                          {picpay.issues.length} linha(s) com dados inválidos ficaram fora da prévia
+                        </summary>
+                        <ul>
+                          {picpay.issues.map((issue) => (
+                            <li key={issue.line}>
+                              Linha {issue.line}. {issue.reason}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+            {card && invoice && (
+              <p className="notice">
+                Confira o valor de cada parcela na fatura. O aplicativo gera a parcela exibida e as seguintes
+                pelo mesmo valor. Corrija eventuais diferenças de centavos após conferir as próximas faturas.
+              </p>
+            )}
+            {skipped > 0 && (
+              <p className="muted">
+                {skipped} linha(s) de crédito, pagamento ou com parcela inválida ficaram fora das sugestões.
+              </p>
+            )}
+            {picpay && (
+              <div className="document-review-bar">
+                <p className="muted">
+                  {rows.length} compras · {selected.length} selecionadas · {saved.length} registradas
+                </p>
+                {missingCategory > 0 && (
+                  <label className="field">
+                    Preencher {missingCategory} categorias em branco
+                    <select
+                      value=""
+                      disabled={disabled}
+                      onChange={(event) => {
+                        const categoryId = event.target.value
+                        if (!categoryId) return
+                        setRows((previous) =>
+                          previous.map((row) =>
+                            row.selected && !row.categoryId && !saved.includes(row.id)
+                              ? { ...row, categoryId, categoryEdited: true }
+                              : row,
+                          ),
+                        )
+                      }}
+                    >
+                      <option value="">Escolher categoria</option>
+                      {summary.categories.map((category) => (
+                        <option key={category.id} value={category.id}>
+                          {category.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {pageCount > 1 && (
+                  <nav className="document-pages" aria-label="Páginas da fatura">
+                    <button
+                      type="button"
+                      className="btn small"
+                      disabled={disabled || page === 0}
+                      onClick={() => setPage(page - 1)}
+                    >
+                      Anterior
+                    </button>
+                    <span aria-live="polite">
+                      Página {page + 1} de {pageCount}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn small"
+                      disabled={disabled || page + 1 >= pageCount}
+                      onClick={() => setPage(page + 1)}
+                    >
+                      Próxima
+                    </button>
+                  </nav>
+                )}
+              </div>
+            )}
+            <div className="document-rows">
+              {visibleRows.map((row) => {
+                const done = saved.includes(row.id)
+                const inactive = disabled || done || !row.selected
+                const value = moneyToCents(row.value)
+                return (
+                  <section key={row.id} className="document-row">
+                    <div className="document-row-head">
+                      <label className="document-check">
+                        <input
+                          type="checkbox"
+                          checked={row.selected}
+                          disabled={disabled || done}
+                          onChange={(event) => patch(row.id, { selected: event.target.checked })}
+                        />
+                        {row.description || 'Lançamento ' + (row.id + 1)}
+                      </label>
+                      {done && <span className="tag green">Registrado</span>}
+                    </div>
+                    {row.cardEnding && (
+                      <small>
+                        Final {row.cardEnding} · {row.bankCategory || 'Categoria de origem não informada'}
+                      </small>
+                    )}
+                    <div className="document-grid">
+                      <label className="field">
+                        Descrição
+                        <input
+                          maxLength={120}
+                          value={row.description}
+                          disabled={inactive}
+                          onChange={(event) => patch(row.id, { description: event.target.value })}
+                        />
+                      </label>
+                      <label className="field">
+                        {card ? 'Data da compra' : 'Primeiro vencimento'}
+                        <input
+                          type="date"
+                          min="1900-01-01"
+                          max={card ? summary.today : '2199-12-31'}
+                          value={row.date}
+                          disabled={inactive}
+                          onChange={(event) => patch(row.id, { date: event.target.value })}
+                        />
+                      </label>
+                      <label className="field">
+                        {card && invoice ? 'Valor da parcela (R$)' : 'Valor total (R$)'}
+                        <input
+                          inputMode="decimal"
+                          maxLength={18}
+                          placeholder="0,00"
+                          value={row.value}
+                          disabled={inactive}
+                          onChange={(event) => patch(row.id, { value: event.target.value })}
+                        />
+                      </label>
+                      <label className="field">
+                        Categoria
+                        <select
+                          value={row.categoryId}
+                          disabled={inactive}
+                          onChange={(event) => changeCategory(row.id, event.target.value)}
+                        >
+                          <option value="">{card ? 'Selecione' : 'Sem categoria'}</option>
+                          {summary.categories.map((category) => (
+                            <option key={category.id} value={category.id}>
+                              {category.name}
+                            </option>
+                          ))}
+                        </select>
+                        {row.categoryId &&
+                          !row.categoryEdited &&
+                          remembered.get(merchantKey(row.description)) === row.categoryId && (
+                            <small>Lembrada</small>
+                          )}
+                      </label>
+                      {card && invoice && (
+                        <label className="field">
+                          Parcela exibida
+                          <input
+                            type="number"
+                            min={1}
+                            max={120}
+                            value={row.first || ''}
+                            disabled={inactive}
+                            onChange={(event) => patch(row.id, { first: Number(event.target.value) })}
+                          />
+                        </label>
+                      )}
+                      <label className="field">
+                        Total de parcelas
+                        <input
+                          type="number"
+                          min={1}
+                          max={120}
+                          value={row.count || ''}
+                          disabled={inactive}
+                          onChange={(event) => patch(row.id, { count: Number(event.target.value) })}
+                        />
+                      </label>
+                    </div>
+                    {card && invoice && row.count >= row.first && row.first > 0 && value > 0 && (
+                      <small>
+                        {row.first === row.count ? '1 parcela' : 'Parcelas ' + row.first + ' a ' + row.count}{' '}
+                        · {brl(value * (row.count - row.first + 1))}
+                        {due && ' · início em ' + dateLabel(due)}
+                      </small>
+                    )}
+                    {failed[row.id] && (
+                      <p className="error-text" role="alert">
+                        {failed[row.id]}
+                      </p>
+                    )}
+                  </section>
+                )
+              })}
+            </div>
+            {!picpay && rows.length < rowLimit && (
+              <button
+                type="button"
+                className="btn small"
+                disabled={disabled}
+                onClick={() =>
+                  setRows((previous) => [
+                    ...previous,
+                    { ...blankRow, id: previous.length, value: '', categoryId: '', selected: true },
+                  ])
+                }
+              >
+                <Plus size={15} /> Adicionar linha
+              </button>
+            )}
+            {document && (
+              <details>
+                <summary>Ver texto reconhecido</summary>
+                <pre>
+                  {document.text.slice(0, 32000) ||
+                    'Nenhum texto reconhecido. Você pode preencher os campos manualmente.'}
+                </pre>
+              </details>
+            )}
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn"
+                disabled={disabled}
+                onClick={() => {
+                  if (picpay) close()
+                  else setDocument(undefined)
+                  setError('')
+                }}
+              >
+                Ler outro arquivo
+              </button>
+              <button className="btn primary" disabled={disabled || !selected.length}>
+                Registrar {selected.length === 1 ? '1 lançamento' : selected.length + ' lançamentos'}
+              </button>
+            </div>
+          </form>
+        )}
+        {busy && (
+          <p role="status" className="notice">
+            {busy}
+          </p>
+        )}
+        {error && (
+          <p className="error-text" role="alert">
+            {error}
+          </p>
+        )}
+        <small className="muted">
+          A leitura acontece neste navegador. A API recebe apenas os lançamentos confirmados.
+        </small>
+      </div>
+    </Modal>
+  )
+}
+
+export function DocumentImport(props: ViewProps) {
+  const [open, setOpen] = useState(false)
+  if (props.readOnly) return null
+  return (
+    <>
+      <button type="button" className="btn small" onClick={() => setOpen(true)}>
+        <FileScan size={16} /> Foto ou PDF
+      </button>
+      {open && <Review {...props} close={() => setOpen(false)} />}
+    </>
+  )
+}
+
+export function PicPayImport(props: ViewProps & { source: PicPaySource; close: () => void }) {
+  if (props.readOnly) return null
+  return <Review {...props} picpay={props.source} />
+}

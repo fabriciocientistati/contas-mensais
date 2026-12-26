@@ -46,6 +46,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : Microsoft.En
         member.HasIndex(x => x.CodeHash).IsUnique();
         member.Property(x => x.CodeHash).IsConcurrencyToken();
         FinanceModule.Configure(model);
+        CategoryLearning.Configure(model);
         PlanningModule.Configure(model);
         MailModel.Configure(model);
         InApp.Configure(model);

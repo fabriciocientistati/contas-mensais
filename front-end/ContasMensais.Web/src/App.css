@@ -701,6 +701,14 @@
   flex-wrap: wrap;
   gap: 10px;
 }
+.payment-actions {
+  display: grid;
+  gap: 10px;
+  margin-block: 8px;
+}
+.payment-actions > p {
+  margin: 0;
+}
 .filters select {
   width: 100px;
   flex: 1 1 142px;

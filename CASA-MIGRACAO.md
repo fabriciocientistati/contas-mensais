@@ -1,5 +1,16 @@
 # Espaço da casa e notificações
 
+## Atualização das categorias lembradas e códigos de pagamento
+
+Para uma instalação que já tem os espaços financeiros da casa, gere o incremento com
+`dotnet <DLL da API> --schema postgresql categorias`. Ele cria somente `CategoryRules`.
+Em desenvolvimento, use `--schema sqlite categorias` para atualizar um SQLite existente.
+As opções `new`, `upgrade` e `casa` da compilação atual já incluem a tabela.
+Para os códigos de boleto e Pix, gere o incremento com
+`dotnet <DLL da API> --schema postgresql pagamento`. Ele cria somente `EntryPaymentCodes`.
+Em desenvolvimento, use `--schema sqlite pagamento` para atualizar um SQLite existente.
+Valide o incremento em uma cópia antes de publicar a API.
+
 ## Como compartilhar
 
 Cada pessoa entra com seu próprio login. Quem já tem conta pode aceitar o código de compartilhamento. Quem ainda precisa se cadastrar deve receber primeiro o convite de cadastro do administrador. O código da casa é separado, vinculado ao e-mail convidado e vale por 48 horas.

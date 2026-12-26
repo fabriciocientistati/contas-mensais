@@ -1,4 +1,5 @@
 using ContasMensais.API.Authorization;
+using System.Text.Json.Serialization;
 using ContasMensais.API.DbContext;
 using ContasMensais.API.Finance;
 using Microsoft.EntityFrameworkCore;
@@ -8,8 +9,19 @@ namespace ContasMensais.API.Planning;
 public static partial class PlanningModule
 {
     private record NewCardRequest(Guid RequestId, string Name, long LimitCents, int ClosingDay, int DueDay, Guid WalletId);
-    private record PurchaseRequest(Guid RequestId, string Description, Guid CategoryId, long AmountCents, DateOnly PurchaseDate, int Count);
+    private record UpdateCardRequest(Guid RequestId, int Version, long LimitCents, int ClosingDay, int DueDay, Guid WalletId);
+    private record PurchaseRequest(Guid RequestId, string Description, Guid CategoryId, long AmountCents,
+        DateOnly PurchaseDate, int Count, DateOnly? InvoiceDue = null, int FirstInstallment = 1,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool RememberCategory = false);
     private record InvoiceRequest(Guid RequestId, int Version, DateOnly Date, Guid? WalletId);
+    private record PurchaseCategoryRequest(Guid RequestId, Guid EntryId, int Version, Guid CategoryId);
+
+    private static async Task<IResult> CardOptions(HttpContext ctx, AppDbContext db)
+    {
+        var owner = FinanceAccess.Owner(ctx);
+        return Results.Ok(await db.Set<Card>().AsNoTracking().Where(x => x.OwnerId == owner)
+            .OrderBy(x => x.Name).Select(x => new { x.Id, x.Name }).ToListAsync());
+    }
 
     private static async Task<IResult> Cards(HttpContext ctx, AppDbContext db, int ano, int mes)
     {
@@ -46,8 +58,7 @@ public static partial class PlanningModule
     private static Task<IResult> NewCard(HttpContext ctx, AppDbContext db, NewCardRequest request) =>
         FinanceModule.Execute(ctx, db, request.RequestId, request, async () =>
         {
-            if (!ValidName(request.Name) || !ValidAmount(request.LimitCents) ||
-                request.DueDay is < 1 or > 31 || request.ClosingDay is < 1 or > 31)
+            if (!ValidName(request.Name) || !ValidCardTerms(request.LimitCents, request.ClosingDay, request.DueDay))
                 return Invalid("Informe o apelido do cartão, limite positivo e dias de 1 a 31.");
             var owner = FinanceAccess.Owner(ctx);
             if (!await db.Set<Wallet>().AnyAsync(x => x.OwnerId == owner && x.Id == request.WalletId))
@@ -58,6 +69,30 @@ public static partial class PlanningModule
                 ClosingDay = request.ClosingDay, DueDay = request.DueDay, WalletId = request.WalletId
             };
             db.Add(card);
+            return Results.Ok(new { card.Id, card.Version });
+        });
+
+    private static bool ValidCardTerms(long limitCents, int closingDay, int dueDay) =>
+        ValidAmount(limitCents) && closingDay is >= 1 and <= 31 && dueDay is >= 1 and <= 31;
+
+    private static Task<IResult> UpdateCard(HttpContext ctx, AppDbContext db, Guid id, UpdateCardRequest request) =>
+        FinanceModule.Execute(ctx, db, request.RequestId, request, async () =>
+        {
+            if (!ValidCardTerms(request.LimitCents, request.ClosingDay, request.DueDay) || request.Version < 1)
+                return Invalid("Informe um limite positivo e dias de fechamento e vencimento de 1 a 31.");
+
+            var owner = FinanceAccess.Owner(ctx);
+            var card = await db.Set<Card>().SingleOrDefaultAsync(c => c.OwnerId == owner && c.Id == id);
+            if (card is null) return Missing();
+            if (card.Version != request.Version) return Conflict();
+            if (!await db.Set<Wallet>().AnyAsync(w => w.OwnerId == owner && w.Id == request.WalletId))
+                return Missing();
+
+            card.LimitCents = request.LimitCents;
+            card.ClosingDay = request.ClosingDay;
+            card.DueDay = request.DueDay;
+            card.WalletId = request.WalletId;
+            card.Version++;
             return Results.Ok(new { card.Id, card.Version });
         });
 
@@ -80,17 +115,50 @@ public static partial class PlanningModule
                 request.PurchaseDate.Year < 1900 || request.PurchaseDate > FinanceModule.Today(ctx))
                 return Invalid("Informe a data da compra até hoje, valor e até 120 parcelas de pelo menos um centavo.");
 
+            if (request.FirstInstallment < 1 || request.FirstInstallment > request.Count ||
+                (request.InvoiceDue is null && request.FirstInstallment != 1) ||
+                request.InvoiceDue is { } invoice && (invoice < request.PurchaseDate || invoice.Year > 2190))
+                return Invalid("Confira o vencimento da fatura e o número da parcela exibida.");
+
             var owner = FinanceAccess.Owner(ctx);
             var card = await db.Set<Card>().SingleOrDefaultAsync(x => x.OwnerId == owner && x.Id == id);
             if (card == null || !await db.Set<Category>().AnyAsync(x => x.OwnerId == owner && x.Id == request.CategoryId))
                 return Missing();
 
             var active = db.Set<Entry>().Where(x => x.OwnerId == owner && x.CardId == id && !x.Cancelled);
+            var firstIndex = request.FirstInstallment - 1;
+            var remainingAmount = request.AmountCents - firstIndex * (request.AmountCents / request.Count)
+                - Math.Min(firstIndex, request.AmountCents % request.Count);
             var open = await active.Where(x => x.PaidDate == null).SumAsync(x => x.AmountCents);
-            if (open + request.AmountCents > card.LimitCents)
+            if (open + remainingAmount > card.LimitCents)
                 return Conflict("Esta compra ultrapassa o limite disponível do cartão.");
-            var start = InvoiceDate(request.PurchaseDate, card.ClosingDay, card.DueDay);
-            var end = InvoiceDate(request.PurchaseDate, card.ClosingDay, card.DueDay, request.Count - 1);
+            DateOnly Due(int index)
+            {
+                if (request.InvoiceDue is not { } invoiceDate)
+                    return InvoiceDate(request.PurchaseDate, card.ClosingDay, card.DueDay, index);
+                if (index == firstIndex) return invoiceDate;
+                var month = new DateOnly(invoiceDate.Year, invoiceDate.Month, 1).AddMonths(index - firstIndex);
+                return new DateOnly(month.Year, month.Month, Math.Min(card.DueDay, DateTime.DaysInMonth(month.Year, month.Month)));
+            }
+
+            var start = Due(firstIndex);
+            var end = Due(request.Count - 1);
+            if (request.InvoiceDue.HasValue)
+            {
+                var monthStart = new DateOnly(start.Year, start.Month, 1);
+                var nextMonth = monthStart.AddMonths(1);
+                var description = request.Description.Trim().ToUpperInvariant();
+                var cents = request.AmountCents / request.Count + (firstIndex < request.AmountCents % request.Count ? 1 : 0);
+                var existing = from entry in active
+                    join recordedPurchase in db.Set<CardPurchase>() on entry.PurchaseId equals recordedPurchase.Id
+                    where recordedPurchase.OwnerId == owner && recordedPurchase.PurchaseDate == request.PurchaseDate
+                        && entry.DueDate >= monthStart && entry.DueDate < nextMonth
+                        && entry.Installment == request.FirstInstallment && entry.InstallmentCount == request.Count
+                        && entry.AmountCents == cents && entry.Description.ToUpper() == description
+                    select entry.Id;
+                if (await existing.AnyAsync())
+                    return Conflict("Esta parcela já aparece no cartão. Confira a fatura antes de adicionar novamente.");
+            }
             if (await active.AnyAsync(x => x.PaidDate != null && x.DueDate >= start && x.DueDate <= end))
                 return Conflict("Uma das faturas já foi paga. Confira a data da compra.");
 
@@ -99,9 +167,9 @@ public static partial class PlanningModule
                 OwnerId = owner, CardId = id, PurchaseDate = request.PurchaseDate, ActorId = FinanceAccess.User(ctx)
             };
             db.Add(purchase);
-            for (int i = 0; i < request.Count; i++)
+            for (int i = firstIndex; i < request.Count; i++)
             {
-                var due = InvoiceDate(request.PurchaseDate, card.ClosingDay, card.DueDay, i);
+                var due = Due(i);
                 var cents = request.AmountCents / request.Count + (i < request.AmountCents % request.Count ? 1 : 0);
                 var entry = new Entry
                 {
@@ -116,7 +184,37 @@ public static partial class PlanningModule
             }
             // A versão compartilhada protege o limite entre duas compras simultâneas.
             card.Version++;
+            if (request.RememberCategory)
+                await CategoryLearning.Remember(db, owner, request.Description.Trim(), request.CategoryId);
             return Results.Ok(new { purchase.Id, FirstDueDate = start, card.Version });
+        });
+
+    private static Task<IResult> ChangePurchaseCategory(HttpContext ctx, AppDbContext db, Guid id, Guid purchaseId,
+        PurchaseCategoryRequest request) =>
+        FinanceModule.Execute(ctx, db, request.RequestId, request, async () =>
+        {
+            var owner = FinanceAccess.Owner(ctx);
+            var card = await db.Set<Card>().SingleOrDefaultAsync(c => c.OwnerId == owner && c.Id == id);
+            var purchase = await db.Set<CardPurchase>().SingleOrDefaultAsync(p =>
+                p.OwnerId == owner && p.CardId == id && p.Id == purchaseId);
+            if (card is null || purchase is null || !await db.Set<Category>().AnyAsync(c =>
+                c.OwnerId == owner && c.Id == request.CategoryId)) return Missing();
+            if (purchase.ReversedDate.HasValue) return Conflict("Não é possível classificar uma compra estornada.");
+            var installments = await db.Set<Entry>().Where(e => e.OwnerId == owner && e.CardId == id &&
+                e.PurchaseId == purchaseId && !e.Cancelled).ToListAsync();
+            var selected = installments.SingleOrDefault(e => e.Id == request.EntryId);
+            if (selected is null) return Missing();
+            if (selected.Version != request.Version) return Conflict();
+
+            foreach (var entry in installments.Where(e => e.CategoryId != request.CategoryId))
+            {
+                entry.CategoryId = request.CategoryId;
+                entry.Version++;
+                FinanceModule.Record(db, entry, FinanceAccess.User(ctx), "edição", FinanceModule.Today(ctx));
+            }
+            card.Version++;
+            await CategoryLearning.Remember(db, owner, selected.Description, request.CategoryId);
+            return Results.NoContent();
         });
 
     private static Task<IResult> PayInvoice(HttpContext ctx, AppDbContext db, Guid id, DateOnly due, InvoiceRequest request) =>
