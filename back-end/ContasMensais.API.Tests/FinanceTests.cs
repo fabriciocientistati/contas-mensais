@@ -59,7 +59,8 @@ public sealed class FinanceTests
         await Create("Conta vencida", today.AddDays(-1));
         await Create("Conta de hoje", today);
         await Create("Conta paga", today, today);
-        await Create("Conta fora do período", today.AddDays(8));
+        var later = today.AddDays(8);
+        var outside = await Create("Conta fora dos sete dias", later);
         foreach (var amountCents in new[] { 2000, 3000 })
             await Post(client, $"/cartoes/{card}/compras", new
             {
@@ -75,6 +76,11 @@ public sealed class FinanceTests
         var invoice = Assert.Single(week.GetProperty("rows").EnumerateArray());
         Assert.Equal(card, Id(invoice));
         Assert.True(invoice.GetProperty("invoice").GetBoolean());
+        var filtered = await Read(client.GetAsync($"/financeiro/agenda-pagamentos?{Period(later)}&tipo=avulsas"));
+        Assert.Equal(0, filtered.GetProperty("nextWeek").GetProperty("count").GetInt32());
+        var month = filtered.GetProperty("selectedMonth").GetProperty("rows").EnumerateArray().ToArray();
+        Assert.Contains(month, item => Id(item) == Id(outside));
+        Assert.All(month, item => Assert.False(item.GetProperty("invoice").GetBoolean()));
     }
 
     [Fact]

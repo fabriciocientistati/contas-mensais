@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { CreditCard, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { ChevronDown, CreditCard, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { brl, dateLabel, errorMessage, moneyText, moneyToCents, months, type ViewProps } from '../finance'
 import api from '../services/api'
 import { Loading, Modal } from '../ui'
@@ -66,6 +66,8 @@ export default function Cards({
   viewInvoice,
 }: ViewProps & { targetCard?: string; viewInvoice: (cardId: string, date: string) => void }) {
   const [cards, setCards] = useState<Card[]>()
+  const [expanded, setExpanded] = useState<string | undefined>(targetCard)
+  const [purchaseLimit, setPurchaseLimit] = useState(15)
   const [failure, setFailure] = useState('')
   const [revision, setRevision] = useState(0)
   const [editor, setEditor] = useState<Editor>()
@@ -239,13 +241,37 @@ export default function Cards({
           const paymentAccount = summary.wallets.find((w) => w.id === card.walletId)?.name
           const outlook = card.outlook
           const nextDue = outlook?.nextDueDate
+          const isExpanded = expanded === card.id
+          const panelId = 'card-details-' + card.id
           return (
             <section className="panel" key={card.id}>
-              <div className="panel-head">
-                <h2 className="p-heading">
-                  <CreditCard />
-                  {card.name}
-                </h2>
+              <div className="panel-head p-card-header">
+                <div>
+                  <h2>
+                    <button
+                      type="button"
+                      className="p-heading p-card-toggle"
+                      aria-expanded={isExpanded}
+                      aria-controls={panelId}
+                      onClick={() => {
+                        setExpanded(isExpanded ? undefined : card.id)
+                        setPurchaseLimit(15)
+                      }}
+                    >
+                      <CreditCard aria-hidden="true" />
+                      {card.name}
+                      <ChevronDown className="p-card-chevron" aria-hidden="true" />
+                    </button>
+                  </h2>
+                  <div className="muted p-card-compact">
+                    <span>
+                      Fatura de {selectedMonth} <strong>{brl(invoiceTotal)}</strong>
+                    </span>
+                    <span>
+                      Limite disponível <strong>{brl(Math.max(0, card.limitCents - card.openCents))}</strong>
+                    </span>
+                  </div>
+                </div>
                 {!readOnly && (
                   <div className="p-actions">
                     <button
@@ -265,162 +291,180 @@ export default function Cards({
                   </div>
                 )}
               </div>
-              <div className="panel-body">
-                {!summary.categories.length && (
-                  <p className="muted">Cadastre uma categoria para registrar compras.</p>
-                )}
-                <div className="p-invoice">
-                  <div className="p-card">
-                    <span>Limite disponível hoje</span>
-                    <strong>{brl(Math.max(0, card.limitCents - card.openCents))}</strong>
-                    <progress
-                      aria-label="Limite utilizado"
-                      className="p-progress"
-                      max={card.limitCents}
-                      value={Math.min(card.openCents, card.limitCents)}
-                    />
-                    <span>
-                      {brl(card.openCents)} utilizados de {brl(card.limitCents)}
-                    </span>
-                    {card.openCents > card.limitCents && (
-                      <span>{brl(card.openCents - card.limitCents)} acima do limite</span>
-                    )}
-                    <div className="p-card-settings">
+              {isExpanded ? (
+                <div className="panel-body" id={panelId}>
+                  {!summary.categories.length && (
+                    <p className="muted">Cadastre uma categoria para registrar compras.</p>
+                  )}
+                  <div className="p-invoice">
+                    <div className="p-card">
+                      <span>Limite disponível hoje</span>
+                      <strong>{brl(Math.max(0, card.limitCents - card.openCents))}</strong>
+                      <progress
+                        aria-label="Limite utilizado"
+                        className="p-progress"
+                        max={card.limitCents}
+                        value={Math.min(card.openCents, card.limitCents)}
+                      />
                       <span>
-                        Fechamento dia {card.closingDay} · Vencimento dia {card.dueDay}
+                        {brl(card.openCents)} utilizados de {brl(card.limitCents)}
                       </span>
-                      {paymentAccount && <span>Conta padrão · {paymentAccount}</span>}
-                    </div>
-                  </div>
-                  <div className="p-card-metrics">
-                    <div className="p-bill">
-                      <span>
-                        Fatura de {selectedMonth} de {year}
-                      </span>
-                      <strong>{brl(invoiceTotal)}</strong>
-                      <small className="muted">
-                        {invoices.length
-                          ? `${invoices.length} ${invoices.length === 1 ? 'vencimento' : 'vencimentos'}`
-                          : 'Sem compras no mês'}
-                      </small>
-                    </div>
-                    <div className="p-bill">
-                      <span>Próxima fatura em aberto</span>
-                      {nextDue && (
-                        <small className="muted">
-                          {months[Number(nextDue.slice(5, 7)) - 1]} de {nextDue.slice(0, 4)}
-                        </small>
+                      {card.openCents > card.limitCents && (
+                        <span>{brl(card.openCents - card.limitCents)} acima do limite</span>
                       )}
-                      <strong>{nextDue ? brl(outlook.nextCents) : '—'}</strong>
-                      {nextDue ? (
-                        <button
-                          className="link"
-                          onClick={() => viewInvoice(card.id, nextDue)}
-                          aria-label={'Ver fatura de ' + dateLabel(nextDue)}
-                        >
-                          {dateLabel(nextDue)}
-                        </button>
-                      ) : (
-                        <small className="muted">Sem fatura após este mês</small>
-                      )}
-                    </div>
-                    <div className="p-bill">
-                      <span>
-                        Parcelas após {selectedMonth} de {year}
-                      </span>
-                      <strong>{brl(outlook?.installmentCents ?? 0)}</strong>
-                      <small className="muted">
-                        {outlook?.installmentCount ?? 0}{' '}
-                        {outlook?.installmentCount === 1 ? 'parcela em aberto' : 'parcelas em aberto'}
-                      </small>
-                      {!!outlook?.installmentCount && (
-                        <small className="muted">
-                          Se a próxima fatura tiver parcelas, elas já estão neste total.
-                        </small>
-                      )}
-                    </div>
-                  </div>
-                </div>
-                {invoices.length > 0 && (
-                  <div className="p-bills">
-                    {invoices.map(([due, items]) => {
-                      const total = items.reduce((sum, item) => sum + item.amountCents, 0)
-                      const settled = items[0].paidDate
-                      const overdue = due < summary.today
-                      return (
-                        <div className="p-bill" key={due}>
-                          <div className="p-line">
-                            <h3>
-                              Fatura · {due.slice(8, 10)} de {months[month - 1].toLowerCase()}
-                            </h3>
-                            <span className={'tag ' + (settled ? 'green' : overdue ? 'red' : 'amber')}>
-                              {settled ? 'Paga' : overdue ? 'Vencida' : 'Em aberto'}
-                            </span>
-                          </div>
-                          <strong>{brl(total)}</strong>
-                          <p className="muted">Vence em {dateLabel(due)}</p>
-                          {settled ? (
-                            <span className="tag green">Paga em {dateLabel(settled)}</span>
-                          ) : (
-                            !readOnly && (
-                              <button
-                                className="btn primary small"
-                                aria-label={'Pagar fatura de ' + dateLabel(due)}
-                                onClick={() => open({ type: 'pay', card, due, total })}
-                              >
-                                Pagar fatura
-                              </button>
-                            )
-                          )}
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
-                {card.items.map((item) => (
-                  <article className="p-item p-line" key={item.id}>
-                    <div>
-                      <strong>{item.description}</strong>
-                      <div className="muted">
-                        {dateLabel(item.purchaseDate)} ·{' '}
-                        {item.installmentCount > 1
-                          ? 'Parcela ' +
-                            item.installment +
-                            '/' +
-                            item.installmentCount +
-                            ' de uma compra de ' +
-                            brl(item.contractCents)
-                          : 'À vista'}
-                        {invoices.length > 1 && ' · Fatura de ' + dateLabel(item.dueDate)}
+                      <div className="p-card-settings">
+                        <span>
+                          Fechamento dia {card.closingDay} · Vencimento dia {card.dueDay}
+                        </span>
+                        {paymentAccount && <span>Conta padrão · {paymentAccount}</span>}
                       </div>
                     </div>
-                    <div className="p-actions">
-                      <strong>{brl(item.amountCents)}</strong>
-                      {item.reversedDate ? (
-                        <span className="tag">Estornada em {dateLabel(item.reversedDate)}</span>
-                      ) : (
-                        !readOnly && (
-                          <>
-                            <button
-                              className="btn small"
-                              aria-label={'Editar compra ' + item.description}
-                              onClick={() => setPurchaseEdit({ card, item })}
-                            >
-                              <Pencil /> Editar compra
-                            </button>
-                            <button
-                              className="btn small"
-                              onClick={() => open({ type: 'refund', card, item })}
-                            >
-                              <RotateCcw /> Estornar
-                            </button>
-                          </>
-                        )
-                      )}
+                    <div className="p-card-metrics">
+                      <div className="p-bill">
+                        <span>
+                          Fatura de {selectedMonth} de {year}
+                        </span>
+                        <strong>{brl(invoiceTotal)}</strong>
+                        <small className="muted">
+                          {invoices.length
+                            ? `${invoices.length} ${invoices.length === 1 ? 'vencimento' : 'vencimentos'}`
+                            : 'Sem compras no mês'}
+                        </small>
+                      </div>
+                      <div className="p-bill">
+                        <span>Próxima fatura em aberto</span>
+                        {nextDue && (
+                          <small className="muted">
+                            {months[Number(nextDue.slice(5, 7)) - 1]} de {nextDue.slice(0, 4)}
+                          </small>
+                        )}
+                        <strong>{nextDue ? brl(outlook.nextCents) : '—'}</strong>
+                        {nextDue ? (
+                          <button
+                            className="link"
+                            onClick={() => viewInvoice(card.id, nextDue)}
+                            aria-label={'Ver fatura de ' + dateLabel(nextDue)}
+                          >
+                            {dateLabel(nextDue)}
+                          </button>
+                        ) : (
+                          <small className="muted">Sem fatura após este mês</small>
+                        )}
+                      </div>
+                      <div className="p-bill">
+                        <span>
+                          Parcelas após {selectedMonth} de {year}
+                        </span>
+                        <strong>{brl(outlook?.installmentCents ?? 0)}</strong>
+                        <small className="muted">
+                          {outlook?.installmentCount ?? 0}{' '}
+                          {outlook?.installmentCount === 1 ? 'parcela em aberto' : 'parcelas em aberto'}
+                        </small>
+                        {!!outlook?.installmentCount && (
+                          <small className="muted">
+                            Se a próxima fatura tiver parcelas, elas já estão neste total.
+                          </small>
+                        )}
+                      </div>
                     </div>
-                  </article>
-                ))}
-              </div>
+                  </div>
+                  {invoices.length > 0 && (
+                    <div className="p-bills">
+                      {invoices.map(([due, items]) => {
+                        const total = items.reduce((sum, item) => sum + item.amountCents, 0)
+                        const settled = items[0].paidDate
+                        const overdue = due < summary.today
+                        return (
+                          <div className="p-bill" key={due}>
+                            <div className="p-line">
+                              <h3>
+                                Fatura · {due.slice(8, 10)} de {months[month - 1].toLowerCase()}
+                              </h3>
+                              <span className={'tag ' + (settled ? 'green' : overdue ? 'red' : 'amber')}>
+                                {settled ? 'Paga' : overdue ? 'Vencida' : 'Em aberto'}
+                              </span>
+                            </div>
+                            <strong>{brl(total)}</strong>
+                            <p className="muted">Vence em {dateLabel(due)}</p>
+                            {settled ? (
+                              <span className="tag green">Paga em {dateLabel(settled)}</span>
+                            ) : (
+                              !readOnly && (
+                                <button
+                                  className="btn primary small"
+                                  aria-label={'Pagar fatura de ' + dateLabel(due)}
+                                  onClick={() => open({ type: 'pay', card, due, total })}
+                                >
+                                  Pagar fatura
+                                </button>
+                              )
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                  {card.items.length > 0 && (
+                    <details className="p-purchase-list">
+                      <summary>Compras do mês ({card.items.length})</summary>
+                      {card.items.slice(0, purchaseLimit).map((item) => (
+                        <article className="p-item p-line" key={item.id}>
+                          <div>
+                            <strong>{item.description}</strong>
+                            <div className="muted">
+                              {dateLabel(item.purchaseDate)} ·{' '}
+                              {item.installmentCount > 1
+                                ? 'Parcela ' +
+                                  item.installment +
+                                  '/' +
+                                  item.installmentCount +
+                                  ' de uma compra de ' +
+                                  brl(item.contractCents)
+                                : 'À vista'}
+                              {invoices.length > 1 && ' · Fatura de ' + dateLabel(item.dueDate)}
+                            </div>
+                          </div>
+                          <div className="p-actions">
+                            <strong>{brl(item.amountCents)}</strong>
+                            {item.reversedDate ? (
+                              <span className="tag">Estornada em {dateLabel(item.reversedDate)}</span>
+                            ) : (
+                              !readOnly && (
+                                <>
+                                  <button
+                                    className="btn small"
+                                    aria-label={'Editar compra ' + item.description}
+                                    onClick={() => setPurchaseEdit({ card, item })}
+                                  >
+                                    <Pencil /> Editar compra
+                                  </button>
+                                  <button
+                                    className="btn small"
+                                    onClick={() => open({ type: 'refund', card, item })}
+                                  >
+                                    <RotateCcw /> Estornar
+                                  </button>
+                                </>
+                              )
+                            )}
+                          </div>
+                        </article>
+                      ))}
+                      {purchaseLimit < card.items.length && (
+                        <button
+                          type="button"
+                          className="btn small"
+                          onClick={() => setPurchaseLimit((value) => value + 15)}
+                        >
+                          Mostrar mais compras ({card.items.length - purchaseLimit} restantes)
+                        </button>
+                      )}
+                    </details>
+                  )}
+                </div>
+              ) : (
+                <div id={panelId} hidden />
+              )}
             </section>
           )
         })}

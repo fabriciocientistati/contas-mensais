@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ChevronRight, Copy, CreditCard, Receipt } from 'lucide-react'
-import { brl, dateLabel, errorMessage, type Entry, type Summary } from '../finance'
+import { brl, dateLabel, errorMessage, months, type Entry, type Summary } from '../finance'
 import api from '../services/api'
 import { Loading } from '../ui'
 import { notify } from '../utils/notify'
@@ -21,11 +21,16 @@ const groups = [
   ['overdue', 'Vencidas'],
   ['dueToday', 'Hoje'],
   ['nextWeek', 'Próximos 7 dias'],
+  ['selectedMonth', 'Mês selecionado'],
 ] as const
 type Group = (typeof groups)[number][0]
+type Agenda = Record<Group, Bucket> & { pageSize: number }
+type PaymentType = 'todos' | 'avulsas' | 'faturas'
 
 export default function PaymentAgenda({
   summary,
+  year,
+  month,
   readOnly,
   offline,
   inspect,
@@ -33,26 +38,38 @@ export default function PaymentAgenda({
   openAgenda,
 }: {
   summary: Summary
+  year: number
+  month: number
   readOnly: boolean
   offline: boolean
   inspect: (entry: Entry, quick?: boolean) => void
   viewInvoice: (id: string, dueDate: string) => void
   openAgenda: () => void
 }) {
-  const [data, setData] = useState<Record<Group, Bucket>>()
+  const [result, setResult] = useState<{ key: string; data: Agenda }>()
   const [selected, setSelected] = useState<Group>()
+  const [paymentType, setPaymentType] = useState<PaymentType>('todos')
+  const [page, setPage] = useState(1)
   const [loadError, setLoadError] = useState('')
   const [retry, setRetry] = useState(0)
   const [copying, setCopying] = useState(false)
   const [manual, setManual] = useState<{ id: string; code: string; label: string }>()
+  const key = [year, month, paymentType, page].join('/')
+  const data = result?.key === key ? result.data : undefined
   useEffect(() => {
     if (offline) return
     const controller = new AbortController()
     api
-      .get<Record<Group, Bucket>>('/financeiro/agenda-pagamentos', { signal: controller.signal })
+      .get<Agenda>('/financeiro/agenda-pagamentos', {
+        params: { ano: year, mes: month, tipo: paymentType, pagina: page },
+        signal: controller.signal,
+      })
       .then(({ data }) => {
         if (!controller.signal.aborted) {
-          setData(data)
+          const count = selected ? data[selected].count : 0
+          const lastPage = Math.max(1, Math.ceil(count / data.pageSize))
+          if (page > lastPage) setPage(lastPage)
+          else setResult({ key, data })
           setLoadError('')
         }
       })
@@ -60,7 +77,7 @@ export default function PaymentAgenda({
         if (!controller.signal.aborted) setLoadError(errorMessage(reason))
       })
     return () => controller.abort()
-  }, [summary, offline, retry])
+  }, [summary, offline, retry, key, year, month, paymentType, page, selected])
 
   async function copy(row: Row, type: 'pix' | 'boleto') {
     setCopying(true)
@@ -89,8 +106,16 @@ export default function PaymentAgenda({
     }
   }
   const active =
-    selected ?? (data?.dueToday.count ? 'dueToday' : data?.overdue.count ? 'overdue' : 'nextWeek')
+    selected ??
+    (data?.dueToday.count
+      ? 'dueToday'
+      : data?.overdue.count
+        ? 'overdue'
+        : data?.nextWeek.count
+          ? 'nextWeek'
+          : 'selectedMonth')
   const bucket = data?.[active]
+  const totalPages = Math.max(1, Math.ceil((bucket?.count ?? 0) / (data?.pageSize ?? 5)))
   return (
     <section className="panel">
       <div className="panel-head">
@@ -100,6 +125,24 @@ export default function PaymentAgenda({
         </button>
       </div>
       <div className="panel-body payment-agenda">
+        {!offline && (
+          <label className="field payment-agenda-filter">
+            Tipo de pagamento
+            <select
+              value={paymentType}
+              onChange={(event) => {
+                setPaymentType(event.target.value as PaymentType)
+                setPage(1)
+                setManual(undefined)
+                setLoadError('')
+              }}
+            >
+              <option value="todos">Todos os pagamentos</option>
+              <option value="avulsas">Contas avulsas</option>
+              <option value="faturas">Faturas de cartão</option>
+            </select>
+          </label>
+        )}
         {offline ? (
           <p className="muted">Conecte-se para atualizar a agenda de pagamentos.</p>
         ) : loadError ? (
@@ -127,10 +170,11 @@ export default function PaymentAgenda({
                   aria-pressed={active === key}
                   onClick={() => {
                     setSelected(key)
+                    setPage(1)
                     setManual(undefined)
                   }}
                 >
-                  <span>{title}</span>
+                  <span>{key === 'selectedMonth' ? `${months[month - 1]} de ${year}` : title}</span>
                   <strong>{brl(data[key].amountCents)}</strong>
                   <b>
                     {data[key].count} {data[key].count === 1 ? 'pagamento' : 'pagamentos'}
@@ -193,11 +237,35 @@ export default function PaymentAgenda({
                 )}
               </article>
             ))}
-            {bucket.count > bucket.rows.length && (
-              <p className="muted">
-                Mostrando {bucket.rows.length} de {bucket.count}. Consulte a agenda completa para ver os
-                demais.
-              </p>
+            {totalPages > 1 && (
+              <nav className="payment-agenda-pagination" aria-label="Páginas da agenda">
+                <button
+                  className="btn small"
+                  type="button"
+                  disabled={page === 1}
+                  onClick={() => {
+                    setManual(undefined)
+                    setPage(page - 1)
+                  }}
+                >
+                  Anterior
+                </button>
+                <span>
+                  Página {page} de {totalPages}
+                </span>
+                <button
+                  className="btn small"
+                  type="button"
+                  disabled={page === totalPages}
+                  onClick={() => {
+                    setSelected(active)
+                    setManual(undefined)
+                    setPage(page + 1)
+                  }}
+                >
+                  Próxima
+                </button>
+              </nav>
             )}
           </>
         )}

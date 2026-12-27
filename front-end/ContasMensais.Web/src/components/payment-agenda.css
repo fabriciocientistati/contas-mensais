@@ -1,5 +1,18 @@
 .payment-agenda .agenda-tiles {
   margin-bottom: 0.75rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+}
+.payment-agenda-filter {
+  max-width: 260px;
+  margin-bottom: 0.85rem;
+}
+.payment-agenda-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.65rem;
+  margin-top: 0.8rem;
 }
 .payment-agenda-row {
   display: grid;

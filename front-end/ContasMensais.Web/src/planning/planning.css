@@ -35,6 +35,36 @@
   height: 21px;
   flex: none;
 }
+.p-card-toggle {
+  background: transparent;
+  color: inherit;
+  border: 0;
+  padding: 4px 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.p-card-toggle[aria-expanded='true'] .p-card-chevron {
+  transform: rotate(180deg);
+}
+.p-card-compact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 18px;
+  margin-top: 5px;
+  font-size: 0.84rem;
+}
+.p-card-compact strong {
+  color: var(--ink);
+}
+.p-purchase-list > summary {
+  cursor: pointer;
+  padding: 10px 0;
+  font-weight: 600;
+}
+.p-purchase-list > .btn {
+  margin-top: 12px;
+}
 .p-line {
   justify-content: space-between;
   gap: 10px;
