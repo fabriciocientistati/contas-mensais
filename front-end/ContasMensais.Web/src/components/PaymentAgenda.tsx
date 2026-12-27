@@ -117,7 +117,7 @@ export default function PaymentAgenda({
   const bucket = data?.[active]
   const totalPages = Math.max(1, Math.ceil((bucket?.count ?? 0) / (data?.pageSize ?? 5)))
   return (
-    <section className="panel">
+    <section className="panel payment-agenda-panel">
       <div className="panel-head">
         <h2>Agenda de pagamentos</h2>
         <button className="link" onClick={openAgenda} disabled={offline}>
@@ -194,8 +194,8 @@ export default function PaymentAgenda({
                     </strong>
                     <small>Vencimento em {dateLabel(row.dueDate)}</small>
                   </div>
-                  <strong>{brl(row.amountCents)}</strong>
                 </div>
+                <strong className="payment-agenda-amount">{brl(row.amountCents)}</strong>
                 <div className="actions">
                   {row.invoice ? (
                     <button className="btn small" onClick={() => viewInvoice(row.id, row.dueDate)}>
@@ -230,7 +230,7 @@ export default function PaymentAgenda({
                   )}
                 </div>
                 {manual?.id === row.id && (
-                  <label className="field">
+                  <label className="field payment-agenda-code">
                     {manual.label}
                     <input readOnly value={manual.code} onFocus={(event) => event.currentTarget.select()} />
                   </label>

@@ -54,6 +54,14 @@
   margin-top: 5px;
   font-size: 0.84rem;
 }
+.p-card-compact strong,
+.p-card-amount,
+.p-card > strong,
+.p-bill > strong,
+.p-purchase-list .p-actions > strong {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .p-card-compact strong {
   color: var(--ink);
 }
@@ -177,8 +185,6 @@
   display: block;
   margin-top: 8px;
   font-size: clamp(1.25rem, 2.2vw, 1.65rem);
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
 }
 .p-card .p-progress {
   background: #ffffff38;
@@ -202,8 +208,14 @@
 }
 .p-card-metrics {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 142px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
   gap: 10px;
+}
+.p-card-metrics .p-bill {
+  container-type: inline-size;
+}
+.p-card-metrics .p-bill > strong {
+  font-size: clamp(0.875rem, 11.8cqi, 1.65rem);
 }
 .p-card-metrics small,
 .p-card-metrics .link {
@@ -251,6 +263,46 @@
   .p-invoice {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
+  }
+  .p-card,
+  .p-bill {
+    padding: 14px;
+  }
+  .p-card-compact > span {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 6px;
+  }
+  .p-card .p-progress {
+    margin-top: 14px;
+  }
+  .p-card-metrics {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .p-card-metrics .p-bill {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 5px 10px;
+  }
+  .p-card-metrics .p-bill > strong {
+    margin: 0;
+    font-size: clamp(1rem, 4.7vw, 1.3rem);
+    line-height: 1.25;
+    text-align: right;
+  }
+  .p-card-metrics small,
+  .p-card-metrics .link {
+    margin: 0;
+  }
+  .p-card-metrics .p-bill > small,
+  .p-card-metrics .link {
+    grid-column: 1 / -1;
+  }
+  .p-card-metrics .link {
+    justify-self: start;
+    padding-block: 8px;
   }
   .p-stack,
   .p-grid {

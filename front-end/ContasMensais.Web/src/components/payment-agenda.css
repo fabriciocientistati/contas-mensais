@@ -1,9 +1,30 @@
+.payment-agenda {
+  container-type: inline-size;
+}
 .payment-agenda .agenda-tiles {
-  margin-bottom: 0.75rem;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.625rem;
+  padding: 0;
+  margin: 0 0 0.75rem;
+}
+.payment-agenda .agenda-tiles button {
+  display: grid;
+  grid-template-rows: 1fr auto auto;
+  justify-items: start;
+  gap: 0.3rem;
+  min-height: 5.5rem;
+}
+.payment-agenda .agenda-tiles strong,
+.payment-agenda-amount {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.payment-agenda .agenda-tiles strong {
+  padding: 0;
 }
 .payment-agenda-filter {
-  max-width: 260px;
+  width: min(100%, 260px);
   margin-bottom: 0.85rem;
 }
 .payment-agenda-pagination {
@@ -16,13 +37,15 @@
 }
 .payment-agenda-row {
   display: grid;
-  gap: 0.55rem;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.55rem 0.7rem;
   padding: 0.8rem 0;
   border-top: 1px solid var(--line);
 }
 .payment-agenda-info {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: 0.65rem;
 }
@@ -34,6 +57,62 @@
   color: var(--muted);
 }
 .payment-agenda-row .actions {
+  grid-column: 1 / -1;
   flex-wrap: wrap;
   justify-content: flex-end;
+}
+.payment-agenda-row .actions:empty {
+  display: none;
+}
+.payment-agenda-amount {
+  justify-self: end;
+}
+.payment-agenda-code {
+  grid-column: 1 / -1;
+}
+@media (max-width: 640px) {
+  .payment-agenda-panel .panel-head {
+    flex-wrap: wrap;
+    gap: 0.5rem 0.75rem;
+  }
+  .payment-agenda-filter {
+    width: 100%;
+  }
+}
+@container (max-width: 38rem) {
+  .payment-agenda .agenda-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+  .payment-agenda .agenda-tiles button {
+    padding: 0.625rem;
+  }
+  .payment-agenda .agenda-tiles strong {
+    font-size: clamp(0.875rem, 5cqi, 1.05rem);
+  }
+  .payment-agenda-info {
+    grid-column: 1 / -1;
+  }
+  .payment-agenda-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .payment-agenda-row .actions {
+    grid-column: 2;
+  }
+  .payment-agenda-row .btn {
+    min-height: 2.75rem;
+    white-space: normal;
+  }
+  .payment-agenda-amount {
+    justify-self: start;
+    font-size: 0.95rem;
+  }
+}
+@container (max-width: 15rem) {
+  .payment-agenda .agenda-tiles {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .payment-agenda-row .actions {
+    grid-column: 1 / -1;
+  }
 }

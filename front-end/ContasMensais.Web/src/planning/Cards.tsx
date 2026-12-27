@@ -307,10 +307,14 @@ export default function Cards({
                         value={Math.min(card.openCents, card.limitCents)}
                       />
                       <span>
-                        {brl(card.openCents)} utilizados de {brl(card.limitCents)}
+                        <span className="p-card-amount">{brl(card.openCents)}</span> utilizados de{' '}
+                        <span className="p-card-amount">{brl(card.limitCents)}</span>
                       </span>
                       {card.openCents > card.limitCents && (
-                        <span>{brl(card.openCents - card.limitCents)} acima do limite</span>
+                        <span>
+                          <span className="p-card-amount">{brl(card.openCents - card.limitCents)}</span> acima
+                          do limite
+                        </span>
                       )}
                       <div className="p-card-settings">
                         <span>
@@ -332,12 +336,14 @@ export default function Cards({
                         </small>
                       </div>
                       <div className="p-bill">
-                        <span>Próxima fatura em aberto</span>
-                        {nextDue && (
-                          <small className="muted">
-                            {months[Number(nextDue.slice(5, 7)) - 1]} de {nextDue.slice(0, 4)}
-                          </small>
-                        )}
+                        <div>
+                          <span>Próxima fatura em aberto</span>
+                          {nextDue && (
+                            <small className="muted">
+                              {months[Number(nextDue.slice(5, 7)) - 1]} de {nextDue.slice(0, 4)}
+                            </small>
+                          )}
+                        </div>
                         <strong>{nextDue ? brl(outlook.nextCents) : '—'}</strong>
                         {nextDue ? (
                           <button
@@ -361,9 +367,7 @@ export default function Cards({
                           {outlook?.installmentCount === 1 ? 'parcela em aberto' : 'parcelas em aberto'}
                         </small>
                         {!!outlook?.installmentCount && (
-                          <small className="muted">
-                            Se a próxima fatura tiver parcelas, elas já estão neste total.
-                          </small>
+                          <small className="muted">Inclui parcelas da próxima fatura, quando houver.</small>
                         )}
                       </div>
                     </div>

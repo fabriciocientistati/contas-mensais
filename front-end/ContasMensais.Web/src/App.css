@@ -1558,6 +1558,13 @@
 }
 @media (max-width: 390px) {
   .metric > strong {
-    font-size: clamp(0.98rem, 12cqi, 1.18rem);
+    font-size: clamp(0.875rem, 10.75cqi, 1.18rem);
+  }
+}
+@media (max-width: 640px) {
+  .metric > strong,
+  .metric > span b {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
   }
 }
