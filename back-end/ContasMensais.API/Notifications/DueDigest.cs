@@ -14,13 +14,12 @@ internal sealed record DueDigest(string Subject, string Text, string Html)
     private sealed record Item(string Name, DateOnly Due, decimal Amount, bool Archived);
 
     internal static async Task<DueDigest?> Build(AppDbContext db, Guid ownerId, DateOnly today, DateOnly through,
-        bool includeLegacy, CancellationToken ct, DateOnly[]? dates = null, Guid[]? spaces = null)
+        bool includeLegacy, CancellationToken ct, DateOnly[]? dates = null, string? spaceName = null)
     {
         if (dates is { Length: 0 }) return null;
-        var owners = spaces ?? [ownerId];
         // O mês civil não limita o aviso. Uma pendência em janeiro pode vencer amanhã em dezembro.
         var query = db.Set<Entry>().AsNoTracking()
-            .Where(e => owners.Contains(e.OwnerId) && e.Kind == "despesa" && e.PaidDate == null &&
+            .Where(e => e.OwnerId == ownerId && e.Kind == "despesa" && e.PaidDate == null &&
                 !e.Cancelled && e.DueDate <= through);
         if (dates != null) query = query.Where(e => dates.Contains(e.DueDate));
         var rows = await query
@@ -36,7 +35,9 @@ internal sealed record DueDigest(string Subject, string Text, string Html)
         var text = new StringBuilder();
         var html = new StringBuilder();
         var heading = dates == null ? $"Despesas em aberto até {through:dd/MM/yyyy}" : "Lembretes de vencimento de hoje";
-        text.AppendLine("Contas Mensais").AppendLine(heading).AppendLine();
+        text.AppendLine("Contas Mensais");
+        if (spaceName != null) text.AppendLine(spaceName);
+        text.AppendLine(heading).AppendLine();
         html.Append($$"""
             <!doctype html><html lang="pt-BR"><head>
             <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -44,6 +45,7 @@ internal sealed record DueDigest(string Subject, string Text, string Html)
             </head><body style="margin:0;background:#f5f7fa;color:#172936;font:15px Arial,sans-serif">
             <main style="max-width:580px;margin:20px auto;background:white;padding:24px;border:1px solid #dfe8e8;border-radius:16px">
             <p style="color:#08785f;font-weight:bold;margin:0">Contas Mensais</p>
+            {{(spaceName == null ? "" : $"<p>{WebUtility.HtmlEncode(spaceName)}</p>")}}
             <h1 style="font-size:21px;margin:10px 0 18px">{{heading}}</h1>
             <table style="width:100%;border-collapse:collapse" cellpadding="8">
             <thead><tr style="text-align:left;background:#f3f7f7"><th>Despesa</th><th>Vencimento</th><th align="right">Valor</th></tr></thead><tbody>

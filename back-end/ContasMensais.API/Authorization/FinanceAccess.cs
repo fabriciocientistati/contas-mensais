@@ -31,7 +31,8 @@ public static class FinanceAccess
             var path = ctx.Request.Path;
             var read = HttpMethods.IsGet(ctx.Request.Method) ||
                 (HttpMethods.IsPost(ctx.Request.Method) && (path == "/importacao/previa" || path == "/notificacoes/lidas")) ||
-                (HttpMethods.IsPut(ctx.Request.Method) && path == "/notificacoes/preferencias");
+                (HttpMethods.IsPut(ctx.Request.Method) && path == "/notificacoes/preferencias") ||
+                path.StartsWithSegments("/avisos-email/destinatarios");
             if (access is null || access.Role == "leitor" && !read)
                 return Results.Forbid();
             zone = access.TimeZone;

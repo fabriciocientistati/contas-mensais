@@ -11,8 +11,8 @@ namespace ContasMensais.API.Notifications;
 
 internal static class MailEndpoints
 {
-    private const int MaxFailures = 5;
-    private const string InvalidCode = "Código inválido ou expirado. Confira o e-mail ou solicite um novo código.";
+    internal const int MaxFailures = 5;
+    internal const string InvalidCode = "Código inválido ou expirado. Confira o e-mail ou solicite um novo código.";
     private sealed record Confirmation(string? Codigo);
     private sealed record Settings(bool? Enabled, int? Hour, int? DaysBefore, bool? IncludeLegacy, int? Version);
 
@@ -26,12 +26,13 @@ internal static class MailEndpoints
         mail.MapPost("/confirmar", Confirm).RequireRateLimiting("credentials");
         mail.MapPost("/diagnostico", Diagnose).RequireAuthorization(AccessPolicies.ManageUsers)
             .RequireRateLimiting("credentials");
+        MailRecipientEndpoints.Map(mail);
     }
 
     // Um editor do espaço familiar não pode consultar nem alterar a entrega do titular.
     private static bool Own(HttpContext ctx) => FinanceAccess.Owner(ctx) == Current(ctx).Id;
-    private static bool Ready(IGmailSender sender) => sender.Enabled && sender.Configured;
-    private static IResult Unavailable() => Results.Problem(statusCode: 503,
+    internal static bool Ready(IGmailSender sender) => sender.Enabled && sender.Configured;
+    internal static IResult Unavailable() => Results.Problem(statusCode: 503,
         detail: "O envio por e-mail está indisponível. Peça ao administrador que confira a configuração.");
     private static bool Pending(MailPreference? item, SessionUser user, DateTime now) =>
         item is { CodeHash: not null, CodeSalt: not null, Failures: < MaxFailures } &&
@@ -45,7 +46,7 @@ internal static class MailEndpoints
         var item = await db.Set<MailPreference>().AsNoTracking().SingleOrDefaultAsync(p => p.OwnerId == me.Id, ct);
         var schedule = await db.Set<DueSchedule>().AsNoTracking().SingleOrDefaultAsync(p => p.UserId == me.Id, ct);
         var verified = item?.VerifiedEmail == me.Email;
-        var last = await db.Set<MailDelivery>().AsNoTracking().Where(d => d.OwnerId == me.Id)
+        var last = await db.Set<MailDelivery>().AsNoTracking().Where(d => d.OwnerId == me.Id && d.ChannelKey == "")
             .OrderByDescending(d => d.LocalDay)
             .Select(d => new { d.Status, d.Code, d.UpdatedAtUtc }).FirstOrDefaultAsync(ct);
 
@@ -70,15 +71,18 @@ internal static class MailEndpoints
 
     private static async Task<IResult> Preview(HttpContext ctx, AppDbContext db, TimeProvider clock, CancellationToken ct)
     {
-        if (!Own(ctx)) return Results.Forbid();
         var me = Current(ctx);
+        var space = FinanceAccess.Owner(ctx);
         var pref = await db.Set<MailPreference>().AsNoTracking().SingleOrDefaultAsync(p => p.OwnerId == me.Id, ct);
         var schedule = await db.Set<DueSchedule>().AsNoTracking().SingleOrDefaultAsync(p => p.UserId == me.Id, ct);
-        var spaces = schedule == null ? null : await Family.Accessible(db, me.Id).Select(s => s.Id).ToArrayAsync(ct);
+        if (space != me.Id) schedule ??= new DueSchedule();
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(clock.GetUtcNow().UtcDateTime,
             TimeZoneInfo.FindSystemTimeZoneById(me.TimeZone)));
-        var digest = await DueDigest.Build(db, me.Id, today, today.AddDays(schedule == null ? pref?.DaysBefore ?? 1 : 7),
-            me.PodeAcessarLegado && pref?.IncludeLegacy == true, ct, schedule?.Dates(today), spaces);
+        var name = space == me.Id ? "Meu espaço" : await Family.Accessible(db, me.Id)
+            .Where(s => s.Id == space).Select(s => s.Name).SingleOrDefaultAsync(ct);
+        if (name == null) return Results.Forbid();
+        var digest = await DueDigest.Build(db, space, today, today.AddDays(schedule == null ? pref?.DaysBefore ?? 1 : 7),
+            space == me.Id && me.PodeAcessarLegado && pref?.IncludeLegacy == true, ct, schedule?.Dates(today), spaceName: name);
         return Results.Ok(new { html = digest?.Html });
     }
 
@@ -106,8 +110,9 @@ internal static class MailEndpoints
         return Results.NoContent();
     }
 
-    private static byte[] Derive(SessionUser me, string code, string salt) =>
-        Rfc2898DeriveBytes.Pbkdf2($"{me.Id:N}\n{me.Email}\n{code}", Convert.FromBase64String(salt),
+    internal static byte[] Derive(Guid user, string email, string code, string salt, Guid? scope = null) =>
+        Rfc2898DeriveBytes.Pbkdf2(scope == null ? $"{user:N}\n{email}\n{code}" : $"{user:N}\n{scope:N}\n{email}\n{code}",
+            Convert.FromBase64String(salt),
             600_000, HashAlgorithmName.SHA256, 32);
 
     private static async Task<IResult> RequestCode(HttpContext ctx, AppDbContext db, IGmailSender sender,
@@ -137,19 +142,11 @@ internal static class MailEndpoints
         item.PendingUntilUtc = now.AddMinutes(10);
         item.Failures = 0;
         item.CodeSalt = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
-        item.CodeHash = Convert.ToBase64String(Derive(me, code, item.CodeSalt));
+        item.CodeHash = Convert.ToBase64String(Derive(me.Id, me.Email, code, item.CodeSalt));
         // A chave do titular e a versão reservam o desafio antes do envio, mesmo entre réplicas.
         await db.SaveChangesAsync(ct);
 
-        const string notice = "O código vale por 10 minutos. Se não foi você, ignore esta mensagem.";
-        var result = await sender.SendAsync(me.Email, "Confirme seu e-mail no Contas Mensais",
-            $"Seu código de confirmação é {code}.\n\n{notice}",
-            $"""
-             <html lang="pt-BR"><body style="font-family:Arial,sans-serif;color:#183631">
-             <h2>Contas Mensais</h2><p>Use este código em Planejamento para confirmar seu e-mail.</p>
-             <p style="font-size:28px;letter-spacing:4px;color:#08785f"><strong>{code}</strong></p>
-             <p>{notice}</p></body></html>
-             """, Guid.NewGuid().ToString("N"), ct);
+        var result = await SendCode(sender, me.Email, code, ct);
         if (result.Success) return Results.NoContent();
         if (result.Uncertain)
             return Results.Problem(statusCode: 503, detail:
@@ -177,7 +174,7 @@ internal static class MailEndpoints
 
         var valid = code is { Length: 6 } && code.All(char.IsAsciiDigit) &&
             CryptographicOperations.FixedTimeEquals(Convert.FromBase64String(item.CodeHash!),
-                Derive(me, code, item.CodeSalt!));
+                Derive(me.Id, me.Email, code, item.CodeSalt!));
         if (valid) item.VerifiedEmail = me.Email;
         else item.Failures++;
         if (valid || item.Failures >= MaxFailures)
@@ -188,6 +185,19 @@ internal static class MailEndpoints
         item.Version++;
         await db.SaveChangesAsync(ct);
         return valid ? Results.NoContent() : Invalid(InvalidCode);
+    }
+
+    internal static Task<MailResult> SendCode(IGmailSender sender, string email, string code, CancellationToken ct)
+    {
+        const string notice = "O código vale por 10 minutos. Se não foi você, ignore esta mensagem.";
+        return sender.SendAsync(email, "Confirme seu e-mail no Contas Mensais",
+            $"Seu código de confirmação é {code}.\n\n{notice}",
+            $"""
+             <html lang="pt-BR"><body style="font-family:Arial,sans-serif;color:#183631">
+             <h2>Contas Mensais</h2><p>Use este código em Planejamento para confirmar seu e-mail.</p>
+             <p style="font-size:28px;letter-spacing:4px;color:#08785f"><strong>{code}</strong></p>
+             <p>{notice}</p></body></html>
+             """, Guid.NewGuid().ToString("N"), ct);
     }
 
     private static async Task<IResult> Diagnose(HttpContext ctx, IGmailSender sender, CancellationToken ct)

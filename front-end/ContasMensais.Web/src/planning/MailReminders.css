@@ -95,6 +95,67 @@
 .mail-legacy .caption {
   margin-left: 27px;
 }
+.mail-subheading {
+  margin: 0 0 6px;
+  font-size: 1rem;
+}
+.mail-recipients-extra {
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+  padding-top: 18px;
+}
+.mail-recipient-head,
+.mail-recipient-list > li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.mail-recipient-head p {
+  margin: 4px 0 0;
+}
+.mail-offsets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+.mail-recipient-list,
+.mail-empty {
+  margin: 14px 0 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.mail-empty {
+  padding: 12px 14px;
+  background: var(--soft);
+}
+.mail-recipient-list {
+  padding: 0;
+  list-style: none;
+}
+.mail-recipient-list > li {
+  padding: 12px 14px;
+}
+.mail-recipient-list > li + li {
+  border-top: 1px solid var(--line);
+}
+.mail-recipient-list .mail-last {
+  border: 0;
+  padding: 0;
+  margin: 8px 0 0;
+}
+.mail-recipient-form {
+  display: grid;
+  gap: 14px;
+}
+.mail-recipient-form > .link {
+  justify-self: start;
+}
+.mail-recipient-form .notice {
+  margin: 0;
+}
 @media (max-width: 500px) {
   .mail-code,
   .mail-code .field,
@@ -105,5 +166,8 @@
   .mail-card .panel-head .p-actions {
     width: 100%;
     justify-content: space-between;
+  }
+  .mail-recipient-head > .btn {
+    width: 100%;
   }
 }

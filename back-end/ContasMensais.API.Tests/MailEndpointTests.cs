@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using ContasMensais.API.DbContext;
 using ContasMensais.API.Finance;
+using ContasMensais.API.Models;
 using ContasMensais.API.Notifications;
 using ContasMensais.API.Services;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -85,6 +86,48 @@ public sealed class MailEndpointTests
 
     private static object Settings(int version, bool enabled = true, bool legacy = false) =>
         new { enabled, hour = 9, daysBefore = 4, includeLegacy = legacy, version };
+
+    [Fact]
+    public async Task DestinatarioConfirmaEnderecoSalvaHorarioEPermaneceNoEspacoDoTitular()
+    {
+        await using var api = new ApiPrivadaFactory();
+        var mail = new Transport();
+        await using var host = await Start(api, mail);
+        using var owner = await Enter(host, api, Dono);
+        using var member = await Enter(host, api, Comum);
+        using var scope = host.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var house = new FinancialSpace { Id = Guid.NewGuid(), UserId = Dono, IsHousehold = true, Name = "Nossa casa" };
+        db.FinancialSpaces.Add(house);
+        db.Memberships.Add(new Membership { OwnerId = house.Id, UserId = Comum, Role = "leitor", Email = Email(Comum) });
+        await db.SaveChangesAsync();
+        owner.DefaultRequestHeaders.Add("X-Espaco", house.Id.ToString());
+        member.DefaultRequestHeaders.Add("X-Espaco", house.Id.ToString());
+
+        const string root = Root + "/destinatarios";
+        using var added = await member.PostAsJsonAsync(root, new { email = " Outra@exemplo.invalid " });
+        Assert.Equal(OK, added.StatusCode);
+        var id = (await added.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        var path = $"{root}/{id}";
+        Assert.Equal(Conflict, (await owner.PostAsJsonAsync(root, new { email = "outra@exemplo.invalid" })).StatusCode);
+        Assert.Empty((await owner.GetFromJsonAsync<JsonElement>(root)).GetProperty("recipients").EnumerateArray());
+        Assert.Equal(NotFound, (await owner.DeleteAsync(path)).StatusCode);
+        Assert.Equal(BadRequest, (await member.PutAsJsonAsync(path, new { enabled = true, hour = 9, version = 1 })).StatusCode);
+        Assert.Equal(NoContent, (await member.PostAsJsonAsync(path + "/verificar", new { })).StatusCode);
+        Assert.Equal("outra@exemplo.invalid", mail.To);
+        Assert.Equal(NoContent, (await member.PostAsJsonAsync(path + "/confirmar", new { codigo = mail.Code })).StatusCode);
+        var confirmed = (await member.GetFromJsonAsync<JsonElement>(root)).GetProperty("recipients")[0];
+        Assert.True(confirmed.GetProperty("verified").GetBoolean());
+        Assert.False(confirmed.GetProperty("enabled").GetBoolean());
+        Assert.False(confirmed.TryGetProperty("codeHash", out _));
+        Assert.Equal(NoContent, (await member.PutAsJsonAsync(path,
+            new { enabled = true, hour = 9, version = confirmed.GetProperty("version").GetInt32() })).StatusCode);
+        var active = (await member.GetFromJsonAsync<JsonElement>(root)).GetProperty("recipients")[0];
+        Assert.True(active.GetProperty("enabled").GetBoolean());
+        Assert.Equal(9, active.GetProperty("hour").GetInt32());
+        Assert.Equal(NoContent, (await member.DeleteAsync(path)).StatusCode);
+        Assert.Empty((await member.GetFromJsonAsync<JsonElement>(root)).GetProperty("recipients").EnumerateArray());
+    }
 
     [Fact]
     public async Task PreviaConsultaSomenteDadosPessoaisSemGravarPreferenciasOuDispararMensagens()

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { BadgeCheck, Clock3, Eye, Mail, RefreshCw, ShieldCheck } from 'lucide-react'
+import { BadgeCheck, Clock3, Eye, Mail, Plus, RefreshCw, ShieldCheck } from 'lucide-react'
 import { isAxiosError } from 'axios'
 import api from '../services/api'
 import { errorMessage, pad } from '../finance'
@@ -104,12 +104,14 @@ function VerifyAddress({
   activity,
   send,
   confirm,
+  additional = false,
 }: {
   until: string | null
   disabled: boolean
   activity?: Activity
   send: () => void
   confirm: (code: string) => void
+  additional?: boolean
 }) {
   const [now, setNow] = useState(Date.now)
   const expires = until ? Date.parse(until) : 0
@@ -126,7 +128,9 @@ function VerifyAddress({
       <p className="muted">
         {valid
           ? 'Abra o e-mail de confirmação e informe o código. Depois, escolha o horário e ative o envio.'
-          : 'Confirme seu endereço com um código válido por 10 minutos. Você poderá ativar os resumos em seguida.'}
+          : additional
+            ? 'O endereço recebe um código válido por 10 minutos.'
+            : 'Confirme seu endereço com um código válido por 10 minutos. Você poderá ativar os resumos em seguida.'}
       </p>
       {valid && (
         <form
@@ -176,6 +180,7 @@ export default function MailReminders({ readOnly }: { readOnly: boolean }) {
   const [preview, setPreview] = useState<string | null>()
   const [loadingPreview, setLoadingPreview] = useState(false)
   const [activity, setActivity] = useState<Activity>()
+  const [refreshId, setRefreshId] = useState(0)
   const request = useRef<AbortController | null>(null)
   const busy = !!activity || loadingPreview
   const settings = data?.own ? data : undefined
@@ -207,7 +212,7 @@ export default function MailReminders({ readOnly }: { readOnly: boolean }) {
   }, [load])
 
   async function showPreview() {
-    if (busy || !settings || readOnly) return
+    if (busy || !data) return
     const controller = new AbortController()
     request.current = controller
     setLoadingPreview(true)
@@ -302,31 +307,26 @@ export default function MailReminders({ readOnly }: { readOnly: boolean }) {
           <Mail /> Vencimentos por e-mail
         </h2>
         <div className="p-actions">
-          {settings && !readOnly && (
+          {data && (
             <button className="btn small" disabled={busy} onClick={showPreview}>
               <Eye /> {loadingPreview ? 'Preparando…' : 'Ver prévia'}
             </button>
           )}
-          {settings &&
-            (!available ? (
-              <span className="tag amber">Envio indisponível</span>
-            ) : settings.enabled && settings.verified ? (
-              <span className="tag green">Ativado</span>
-            ) : (
-              <span className="tag">Desativado</span>
-            ))}
           <button
             className="icon-btn"
             aria-label="Atualizar status do e-mail"
             title="Atualizar status do e-mail"
             disabled={busy}
-            onClick={load}
+            onClick={() => {
+              void load()
+              setRefreshId((value) => value + 1)
+            }}
           >
             <RefreshCw className={activity === 'status' ? 'spin' : ''} />
           </button>
         </div>
       </div>
-      {settings && preview !== undefined && (
+      {data && preview !== undefined && (
         <Modal
           title="Prévia do e-mail"
           subtitle="Resumo de hoje com as preferências salvas. Nenhum e-mail foi enviado."
@@ -346,15 +346,11 @@ export default function MailReminders({ readOnly }: { readOnly: boolean }) {
             Consultando preferências…
           </p>
         )}
-        {data?.own === false && (
-          <p className="muted">
-            Volte ao seu espaço pessoal para configurar os avisos por e-mail das suas despesas.
-          </p>
-        )}
         {settings && (
           <>
             <div className="mail-overview">
               <div>
+                <h3 className="mail-subheading">E-mail da conta</h3>
                 <div className="mail-address">
                   <strong>{settings.email}</strong>
                   {settings.verified && (
@@ -362,6 +358,9 @@ export default function MailReminders({ readOnly }: { readOnly: boolean }) {
                       <BadgeCheck /> Confirmado
                     </span>
                   )}
+                  <span className={'tag ' + (settings.enabled ? 'green' : '')}>
+                    {settings.enabled ? 'Envio ativo' : 'Envio desativado'}
+                  </span>
                 </div>
                 <p className="muted">
                   {settings.enabled && settings.verified
@@ -449,6 +448,7 @@ export default function MailReminders({ readOnly }: { readOnly: boolean }) {
             )}
           </>
         )}
+        {data && <MailRecipients key={String(data.own)} personal={data.own} refreshId={refreshId} />}
         {error && !editing && (
           <p className="error-text" role="alert">
             {error}
@@ -521,6 +521,339 @@ export default function MailReminders({ readOnly }: { readOnly: boolean }) {
               </button>
             </div>
           </form>
+        </Modal>
+      )}
+    </section>
+  )
+}
+
+type Recipient = {
+  id: string
+  email: string
+  verified: boolean
+  enabled: boolean
+  hour: number
+  version: number
+  pendingUntil: string | null
+  last: Delivery | null
+}
+type RecipientList = {
+  recipients: Recipient[]
+  accountEmail: string
+  timeZone: string
+  available: boolean
+  limit: number
+  offsets: number[] | null
+}
+type RecipientDialog = { type: 'add' } | { type: 'verify' | 'edit' | 'remove'; id: string }
+const recipientEndpoint = endpoint + '/destinatarios'
+const offsetLabels: Record<number, string> = {
+  7: '7 dias antes',
+  3: '3 dias antes',
+  0: 'No dia',
+  [-1]: '1 dia depois',
+}
+
+function MailRecipients({ personal, refreshId }: { personal: boolean; refreshId: number }) {
+  const [list, setList] = useState<RecipientList>()
+  const [dialog, setDialog] = useState<RecipientDialog>()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [activity, setActivity] = useState<Activity>()
+  const [newEmail, setNewEmail] = useState('')
+  const current =
+    dialog && 'id' in dialog ? list?.recipients.find((item) => item.id === dialog.id) : undefined
+  const available = list?.available === true && !demo
+
+  const load = useCallback(async (signal?: AbortSignal) => {
+    const response = await api.get<RecipientList>(recipientEndpoint, { signal })
+    setList(response.data)
+  }, [])
+
+  useEffect(() => {
+    const request = new AbortController()
+    void load(request.signal).catch((reason: unknown) => {
+      if (!request.signal.aborted) setError(mailError(reason))
+    })
+    return () => request.abort()
+  }, [load, refreshId])
+
+  function open(next: RecipientDialog) {
+    setError('')
+    setNewEmail('')
+    setDialog(next)
+  }
+
+  async function perform(action: () => Promise<unknown>, onSuccess?: () => void) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      await action()
+      await load()
+      onSuccess?.()
+    } catch (reason) {
+      setError(mailError(reason))
+      await load().catch(() => {})
+    } finally {
+      setBusy(false)
+      setActivity(undefined)
+    }
+  }
+
+  function save(event: FormEvent<HTMLFormElement>, item: Recipient) {
+    event.preventDefault()
+    const values = new FormData(event.currentTarget)
+    void perform(
+      () =>
+        api.put(recipientEndpoint + '/' + item.id, {
+          version: item.version,
+          enabled: values.has('enabled'),
+          hour: Number(values.get('hour')),
+        }),
+      () => {
+        notify('Preferências do destinatário salvas.')
+        setDialog(undefined)
+      },
+    )
+  }
+
+  return (
+    <section
+      className={'mail-recipients' + (personal ? ' mail-recipients-extra' : '')}
+      aria-label="Destinatários do espaço"
+    >
+      <div className="mail-recipient-head">
+        <div>
+          <h3 className="mail-subheading">{personal ? 'E-mails adicionais' : 'Meus destinatários'}</h3>
+          <p className="muted">Cada endereço recebe um resumo das despesas em aberto deste espaço.</p>
+          {!personal && <p className="caption">Cada integrante gerencia os próprios destinatários.</p>}
+        </div>
+        <button
+          className="btn small"
+          disabled={!list || list.recipients.length >= list.limit}
+          onClick={() => open({ type: 'add' })}
+        >
+          <Plus /> Adicionar e-mail
+        </button>
+      </div>
+      {list?.offsets && (
+        <div className="mail-offsets" aria-label="Prazos do resumo">
+          {list.offsets.length ? (
+            list.offsets.map((offset) => (
+              <span className="tag" key={offset}>
+                {offsetLabels[offset]}
+              </span>
+            ))
+          ) : (
+            <span className="caption">Selecione ao menos um prazo em Notificações → Configurar prazos.</span>
+          )}
+        </div>
+      )}
+      {list && !available && (
+        <p className="mail-status muted">
+          {demo
+            ? 'A prévia local não envia códigos nem resumos por e-mail.'
+            : 'O envio está indisponível. A confirmação e a ativação dependem da conexão do e-mail.'}
+        </p>
+      )}
+      {list?.recipients.length === 0 && (
+        <p className="mail-empty muted">Nenhum destinatário cadastrado nesta lista.</p>
+      )}
+      {!!list?.recipients.length && (
+        <ul className="mail-recipient-list">
+          {list.recipients.map((item) => (
+            <li key={item.id}>
+              <div>
+                <div className="mail-address">
+                  <strong>{item.email}</strong>
+                  <span className={'tag ' + (!item.verified ? 'amber' : item.enabled ? 'green' : '')}>
+                    {!item.verified
+                      ? 'A confirmar'
+                      : item.enabled
+                        ? 'Envio ativo'
+                        : 'Confirmado · envio desativado'}
+                  </span>
+                </div>
+                {item.verified && (
+                  <small className="muted">
+                    Resumo a partir das {pad(item.hour)}:00 · {list.timeZone}
+                  </small>
+                )}
+                {item.last && <LastDelivery last={item.last} timeZone={list.timeZone} admin={false} />}
+              </div>
+              <div className="p-actions" role="group" aria-label={'Ações para ' + item.email}>
+                <button
+                  className="btn small"
+                  disabled={!item.verified && !available}
+                  onClick={() => open({ type: item.verified ? 'edit' : 'verify', id: item.id })}
+                >
+                  {item.verified ? 'Configurar envio' : 'Confirmar e-mail'}
+                </button>
+                <button className="btn small" onClick={() => open({ type: 'remove', id: item.id })}>
+                  Remover
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {list && list.recipients.length >= list.limit && (
+        <p className="caption">Limite de {list.limit} endereços por espaço para sua conta.</p>
+      )}
+      {!dialog && error && (
+        <p className="error-text" role="alert">
+          {error}
+        </p>
+      )}
+      {dialog && list && (
+        <Modal
+          title={
+            dialog.type === 'add'
+              ? 'Adicionar destinatário'
+              : dialog.type === 'verify'
+                ? 'Confirmar e-mail'
+                : dialog.type === 'edit'
+                  ? 'Configurar envio'
+                  : 'Remover destinatário'
+          }
+          subtitle={current?.email}
+          onClose={() => {
+            if (!busy) setDialog(undefined)
+          }}
+        >
+          {dialog.type === 'add' && (
+            <form
+              className="mail-recipient-form"
+              onSubmit={(event) => {
+                event.preventDefault()
+                void perform(
+                  () => api.post(recipientEndpoint, { email: newEmail }),
+                  () => {
+                    notify('Endereço adicionado. Confirme-o para receber resumos.')
+                    setDialog(undefined)
+                  },
+                )
+              }}
+            >
+              <label className="field">
+                Endereço de e-mail
+                <input
+                  type="email"
+                  value={newEmail}
+                  onChange={(event) => setNewEmail(event.target.value)}
+                  placeholder="nome@exemplo.com"
+                  maxLength={254}
+                  required
+                  disabled={busy}
+                />
+              </label>
+              {!personal && !list.recipients.some((item) => item.email === list.accountEmail) && (
+                <button
+                  className="link"
+                  type="button"
+                  onClick={() => setNewEmail(list.accountEmail)}
+                  disabled={busy}
+                >
+                  Usar e-mail da minha conta
+                </button>
+              )}
+              <p className="notice">
+                O resumo contém descrições, datas e valores. Adicione apenas endereços autorizados a receber
+                esses dados.
+              </p>
+              <div className="modal-footer">
+                <button className="btn primary" disabled={busy}>
+                  {busy ? 'Adicionando…' : 'Adicionar endereço'}
+                </button>
+              </div>
+            </form>
+          )}
+          {dialog.type === 'verify' && current && (
+            <VerifyAddress
+              key={current.pendingUntil}
+              until={current.pendingUntil}
+              activity={activity}
+              additional
+              disabled={busy || !available}
+              send={() => {
+                setActivity('verificar')
+                void perform(
+                  () => api.post(recipientEndpoint + '/' + current.id + '/verificar'),
+                  () => notify('Código enviado. Confira a caixa de entrada.'),
+                )
+              }}
+              confirm={(codigo) => {
+                setActivity('confirmar')
+                void perform(
+                  () => api.post(recipientEndpoint + '/' + current.id + '/confirmar', { codigo }),
+                  () => {
+                    notify('Endereço confirmado.')
+                    open({ type: 'edit', id: current.id })
+                  },
+                )
+              }}
+            />
+          )}
+          {dialog.type === 'edit' && current && (
+            <form className="mail-recipient-form" onSubmit={(event) => save(event, current)}>
+              <label className="p-check">
+                <input
+                  type="checkbox"
+                  name="enabled"
+                  defaultChecked={current.enabled}
+                  disabled={busy || (!available && !current.enabled)}
+                />
+                Receber resumos neste endereço
+              </label>
+              <label className="field">
+                Horário de início do envio
+                <select name="hour" defaultValue={current.hour} required>
+                  {Array.from({ length: 24 }, (_, hour) => (
+                    <option key={hour} value={hour}>
+                      {pad(hour)}:00
+                    </option>
+                  ))}
+                </select>
+                <small>{list.timeZone}</small>
+              </label>
+              <div className="modal-footer">
+                <button className="btn primary" disabled={busy}>
+                  {busy ? 'Salvando…' : 'Salvar preferências'}
+                </button>
+              </div>
+            </form>
+          )}
+          {dialog.type === 'remove' && current && (
+            <>
+              <p>Este endereço deixará de receber os resumos deste espaço.</p>
+              <div className="modal-footer">
+                <button className="btn" onClick={() => setDialog(undefined)} disabled={busy}>
+                  Cancelar
+                </button>
+                <button
+                  className="btn primary"
+                  disabled={busy}
+                  onClick={() =>
+                    void perform(
+                      () => api.delete(recipientEndpoint + '/' + current.id),
+                      () => {
+                        setDialog(undefined)
+                        notify('Destinatário removido.')
+                      },
+                    )
+                  }
+                >
+                  Remover endereço
+                </button>
+              </div>
+            </>
+          )}
+          {error && (
+            <p className="error-text" role="alert">
+              {error}
+            </p>
+          )}
         </Modal>
       )}
     </section>

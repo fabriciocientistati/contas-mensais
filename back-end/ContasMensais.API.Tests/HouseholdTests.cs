@@ -87,7 +87,8 @@ public sealed class HouseholdTests
         var mail = await spouse.GetFromJsonAsync<JsonElement>("/avisos-email");
         Assert.False(mail.GetProperty("own").GetBoolean());
         Assert.Single(mail.EnumerateObject());
-        Assert.Equal(Forbidden, (await spouse.GetAsync("/avisos-email/previa")).StatusCode);
+        var mailPreview = await spouse.GetFromJsonAsync<JsonElement>("/avisos-email/previa");
+        Assert.Equal(JsonValueKind.Null, mailPreview.GetProperty("html").ValueKind);
         var walletId = (await Post(owner, "/carteiras", wallet)).GetProperty("id").GetGuid();
         var expense = new { kind = "despesa", dueDate = date, amountCents = 3400, description = "Água",
             walletId, requestId = Guid.NewGuid() };

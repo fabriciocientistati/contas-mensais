@@ -1,6 +1,7 @@
 using ContasMensais.API.DbContext;
 using ContasMensais.API.Finance;
 using ContasMensais.API.Models;
+using ContasMensais.API.Notifications;
 using Microsoft.EntityFrameworkCore;
 using static ContasMensais.API.Authorization.SessionHandler;
 using static ContasMensais.API.Authorization.AccessEndpoints;
@@ -50,8 +51,13 @@ internal static class Family
         family.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, HttpContext ctx) =>
         {
             var owned = Owned(db, Current(ctx).Id);
-            var deleted = await db.Memberships.Where(m => m.Id == id &&
-                owned.Any(s => s.Id == m.OwnerId)).ExecuteDeleteAsync();
+            var ct = ctx.RequestAborted;
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            var membership = db.Memberships.Where(m => m.Id == id && owned.Any(s => s.Id == m.OwnerId));
+            await db.Set<MailRecipient>().Where(r => membership.Any(m => m.OwnerId == r.SpaceId && m.UserId == r.UserId))
+                .ExecuteDeleteAsync(ct);
+            var deleted = await membership.ExecuteDeleteAsync(ct);
+            await transaction.CommitAsync(ct);
             return deleted == 0 ? Results.NotFound() : Results.NoContent();
         });
     }

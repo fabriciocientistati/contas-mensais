@@ -142,6 +142,40 @@ public sealed class MailDispatcherTests
     }
 
     [Fact]
+    public async Task EnviaUmaVezParaCadaEnderecoConfirmadoESomenteComDespesasDoSeuEspaco()
+    {
+        await using var api = new ApiPrivadaFactory();
+        await api.InicializarAsync();
+        using var scope = api.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Subscribe(db, Dono);
+        var space = new FinancialSpace { Id = Guid.NewGuid(), UserId = Dono, IsHousehold = true, Name = "Nossa casa" };
+        db.FinancialSpaces.Add(space);
+        db.AddRange(Expense(Dono, "Conta particular"), Expense(space.Id, "Energia da casa", 3));
+        db.AddRange(
+            new MailRecipient { UserId = Dono, SpaceId = space.Id, Email = "um@example.invalid", Slot = 1, Verified = true, Enabled = true },
+            new MailRecipient { UserId = Dono, SpaceId = space.Id, Email = "dois@example.invalid", Slot = 2, Verified = true, Enabled = true },
+            new MailRecipient { UserId = Dono, SpaceId = space.Id, Email = "pendente@example.invalid", Slot = 3 },
+            new MailRecipient { UserId = Comum, SpaceId = space.Id, Email = "sem-acesso@example.invalid", Slot = 1, Verified = true, Enabled = true });
+        db.Profiles.Add(new AccessProfile { UserId = Comum });
+        await db.SaveChangesAsync();
+
+        await Run(api);
+        await Run(api);
+        Assert.Equal(3, sender.Messages.Count);
+        var personal = Assert.Single(sender.Messages, m => m.To == Email(Dono));
+        Assert.Contains("Conta particular", personal.Text);
+        Assert.DoesNotContain("Energia da casa", personal.Text);
+        foreach (var address in new[] { "um@example.invalid", "dois@example.invalid" })
+        {
+            var house = Assert.Single(sender.Messages, m => m.To == address);
+            Assert.Contains("Nossa casa", house.Text);
+            Assert.Contains("Energia da casa", house.Text);
+            Assert.DoesNotContain("Conta particular", house.Text);
+        }
+    }
+
+    [Fact]
     public async Task ResumoPessoalRespeitaHoraViradaDeAnoEConsentimentoDoArquivo()
     {
         await using var api = new ApiPrivadaFactory();

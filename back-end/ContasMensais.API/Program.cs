@@ -167,7 +167,8 @@ app.MapGet("/health", async (AppDbContext db, CancellationToken cancel) =>
         await InApp.CheckAsync(db, cancel);
         // A tela de preferências também consulta essas tabelas quando a integração está desligada.
         _ = await db.Set<MailPreference>().AsNoTracking().AnyAsync(cancel);
-        _ = await db.Set<MailDelivery>().AsNoTracking().AnyAsync(cancel);
+        _ = await db.Set<MailDelivery>().AsNoTracking().Select(x => x.ChannelKey).Take(1).ToListAsync(cancel);
+        _ = await db.Set<MailRecipient>().AsNoTracking().AnyAsync(cancel);
         return Results.Ok(new { status = "ok" });
     }
     catch (Exception) when (!cancel.IsCancellationRequested)

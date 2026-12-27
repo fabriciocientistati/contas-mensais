@@ -1,6 +1,8 @@
 # Vencimentos por e-mail no Railway
 
-O aplicativo envia **no máximo um resumo por titular e por dia local**. A configuração inicial sugere 08h e um dia de antecedência. Cada pessoa precisa confirmar o próprio endereço e ativar o canal. Os lembretes exibidos no aplicativo continuam independentes. O resumo por e-mail é pessoal. As contas da casa aparecem na [central de notificações compartilhada](CASA-MIGRACAO.md#central-de-notificações).
+O aplicativo envia no máximo um resumo por endereço, espaço e dia local. Em **Planejamento → Vencimentos por e-mail**, o e-mail já confirmado da conta aparece em **Meu espaço**. Em **Nossa casa**, cada integrante pode confirmar e ativar os próprios destinatários. Cada resumo inclui somente despesas do espaço correspondente. O histórico antigo só pode ser incluído na entrega do e-mail principal.
+
+Em uma instalação com `MailPreferences`, `MailDeliveries` e `FinancialSpaces` já existentes, gere e aplique `dotnet <DLL da API> --schema postgresql destinatarios` antes de subir esta versão. A migração cria `MailRecipients` e amplia a chave de deduplicação de `MailDeliveries`, preservando os registros anteriores. Nenhum destinatário adicional é ativado pela migração.
 
 ## 1. Antes de publicar
 
