@@ -56,6 +56,27 @@
   gap: 12px;
 }
 
+.reconcile-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.reconcile-purchase,
+.reconcile-candidates {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.reconcile-purchase {
+  border-radius: 10px;
+  background: var(--soft);
+  padding: 10px;
+}
+
 .document-code {
   justify-items: start;
 }

@@ -28,7 +28,7 @@ it('reutiliza uma categoria lembrada e registra a correção escolhida na confir
     data:
       route === '/categorias/regras'
         ? [{ description: 'MP * LOJA FICTICIA', categoryId: 'moradia' }]
-        : [{ id: 'card-a', name: 'Cartão principal' }],
+        : [{ id: 'card-a', name: 'Cartão principal', items: [] }],
   }))
   const post = vi.spyOn(api, 'post').mockResolvedValue({ status: 200 })
   const source = {
@@ -99,6 +99,15 @@ it('reutiliza uma categoria lembrada e registra a correção escolhida na confir
     await change('Cartão para final', 'card-a')
     await change('Categoria', 'outros')
     await submit()
+    expect(container.textContent).toContain('Novas (1)')
+    expect(post).not.toHaveBeenCalled()
+    await act(async () => {
+      const confirm = [...container.querySelectorAll('button')].find(
+        (button) => button.textContent?.trim() === 'Registrar 1 compra',
+      )
+      expect(confirm).toBeTruthy()
+      confirm!.click()
+    })
     expect(post).toHaveBeenCalledTimes(1)
     expect(post).toHaveBeenCalledWith(
       '/cartoes/card-a/compras',

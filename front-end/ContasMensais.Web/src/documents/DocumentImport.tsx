@@ -21,6 +21,8 @@ import type { PixDetails } from './pix'
 import { parseBoleto, type BoletoDetails } from './boleto'
 import type { OurocardInvoice } from './ourocard'
 import type { PicPayPdfInvoice } from './picpay-pdf'
+import PicPayReconciliation, { type Decision, type ReviewPurchase } from './PicPayReconciliation'
+import { reconcilePicPay, type Reconciliation, type RecordedPurchase } from './reconcile-picpay'
 import './documents.css'
 
 type CardBrief = { id: string; name: string }
@@ -85,6 +87,8 @@ function Review({
   const [cards, setCards] = useState<CardBrief[]>([])
   const [cardsError, setCardsError] = useState('')
   const [saved, setSaved] = useState<number[]>([])
+  const [comparison, setComparison] = useState<{ purchases: ReviewPurchase[]; matches: Reconciliation[] }>()
+  const [decisions, setDecisions] = useState<Record<number, Decision>>({})
   const [failed, setFailed] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -371,10 +375,91 @@ function Review({
       return
     }
     setError('')
+    if (picpayInvoice) {
+      const purchases = selected.map((row) => {
+        const target = destination(row)
+        return {
+          id: row.id,
+          cardId: target,
+          cardName: cards.find((item) => item.id === target)?.name ?? 'Cartão selecionado',
+          description: row.description.trim(),
+          purchaseDate: row.date,
+          amountCents: moneyToCents(row.value),
+          installment: row.first,
+          installmentCount: row.count,
+        }
+      })
+      setBusy('Conferindo compras já registradas…')
+      try {
+        const matches = await comparePurchases(purchases)
+        setDecisions({})
+        setComparison({ purchases, matches })
+      } catch (reason) {
+        setError(errorMessage(reason))
+      } finally {
+        setBusy('')
+      }
+      return
+    }
+    await saveRows(selected)
+  }
+
+  async function comparePurchases(purchases: ReviewPurchase[]) {
+    const { data } = await api.get<{ id: string; items: RecordedPurchase[] }[]>('/cartoes', {
+      params: { ano: Number(due.slice(0, 4)), mes: Number(due.slice(5, 7)) },
+    })
+    const targets = new Set(purchases.map((row) => row.cardId))
+    if ([...targets].some((id) => !data.some((item) => item.id === id))) {
+      throw new Error('Um dos cartões selecionados não está disponível neste espaço.')
+    }
+    const recorded = data
+      .filter((item) => targets.has(item.id))
+      .flatMap((item) => item.items)
+      .sort((left, right) => left.id.localeCompare(right.id))
+    return reconcilePicPay(purchases, recorded)
+  }
+
+  async function confirmComparison() {
+    if (
+      disabled ||
+      !comparison ||
+      comparison.matches.some((row) => row.status === 'review' && !decisions[row.id])
+    )
+      return
+    setBusy('Atualizando a conferência…')
+    setError('')
+    try {
+      const matches = await comparePurchases(comparison.purchases)
+      if (JSON.stringify(matches) !== JSON.stringify(comparison.matches)) {
+        setComparison({ ...comparison, matches })
+        setDecisions({})
+        setError('A fatura mudou desde a conferência. Revise o resultado atualizado.')
+        return
+      }
+      const toImport = new Set(
+        matches
+          .filter(
+            (row) => row.status === 'new' || (row.status === 'review' && decisions[row.id] === 'import'),
+          )
+          .map((row) => row.id),
+      )
+      const excluded = new Set(matches.filter((row) => !toImport.has(row.id)).map((row) => row.id))
+      await saveRows(selected.filter((row) => toImport.has(row.id)))
+      setRows((current) => current.map((row) => (excluded.has(row.id) ? { ...row, selected: false } : row)))
+      setComparison(undefined)
+    } catch (reason) {
+      setError(errorMessage(reason))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function saveRows(toSave: Draft[]) {
+    if (!source || !toSave.length) return
     setFailed({})
     let count = 0
-    for (const [index, row] of selected.entries()) {
-      setBusy('Registrando ' + (index + 1) + ' de ' + selected.length + '…')
+    for (const [index, row] of toSave.entries()) {
+      setBusy('Registrando ' + (index + 1) + ' de ' + toSave.length + '…')
       try {
         const cents = moneyToCents(row.value)
         const targetCard = destination(row)
@@ -425,7 +510,7 @@ function Review({
     }
     setBusy('')
     if (count) refresh()
-    if (count === selected.length)
+    if (count === toSave.length)
       notify(count === 1 ? 'Lançamento registrado.' : count + ' compras registradas.')
   }
 
@@ -538,6 +623,19 @@ function Review({
               </button>
             </form>
           </>
+        ) : comparison ? (
+          <PicPayReconciliation
+            purchases={comparison.purchases}
+            matches={comparison.matches}
+            decisions={decisions}
+            decide={(id, decision) => setDecisions((previous) => ({ ...previous, [id]: decision }))}
+            back={() => {
+              setComparison(undefined)
+              setError('')
+            }}
+            confirm={() => void confirmComparison()}
+            busy={disabled}
+          />
         ) : (
           <form className="document-stack" onSubmit={submit}>
             <p className="document-file">
@@ -974,7 +1072,10 @@ function Review({
                 Ler outro arquivo
               </button>
               <button className="btn primary" disabled={disabled || !selected.length}>
-                Registrar {selected.length === 1 ? '1 lançamento' : selected.length + ' lançamentos'}
+                {picpayInvoice
+                  ? 'Conferir duplicidades'
+                  : 'Registrar ' +
+                    (selected.length === 1 ? '1 lançamento' : selected.length + ' lançamentos')}
               </button>
             </div>
           </form>
