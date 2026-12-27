@@ -40,7 +40,10 @@ public static partial class PlanningModule
         var purchases = db.Set<CardPurchase>().Where(x => x.OwnerId == owner);
         var items = await (from item in entries
                            join purchase in purchases on item.PurchaseId equals purchase.Id
-                           where item.DueDate >= first && item.DueDate < next
+                           where item.DueDate >= first && item.DueDate < next &&
+                               (!item.Cancelled || purchase.ReversedDate != null && db.Set<EntryEvent>().Any(e =>
+                                   e.OwnerId == owner && e.EntryId == item.Id && e.Version == item.Version &&
+                                   e.Action == "cancelamento"))
                            orderby item.DueDate, purchase.PurchaseDate, item.Description
                            select new
                            {
@@ -164,16 +167,27 @@ public static partial class PlanningModule
             {
                 var monthStart = new DateOnly(start.Year, start.Month, 1);
                 var nextMonth = monthStart.AddMonths(1);
-                var description = request.Description.Trim().ToUpperInvariant();
+                var description = request.Description.Trim();
                 var cents = request.AmountCents / request.Count + (firstIndex < request.AmountCents % request.Count ? 1 : 0);
-                var existing = from entry in active
+                var candidates = from entry in db.Set<Entry>()
                     join recordedPurchase in db.Set<CardPurchase>() on entry.PurchaseId equals recordedPurchase.Id
-                    where recordedPurchase.OwnerId == owner && recordedPurchase.PurchaseDate == request.PurchaseDate
+                    where entry.OwnerId == owner && entry.CardId == id &&
+                        recordedPurchase.OwnerId == owner && recordedPurchase.ReversedDate == null &&
+                        recordedPurchase.PurchaseDate == request.PurchaseDate
                         && entry.DueDate >= monthStart && entry.DueDate < nextMonth
-                        && entry.Installment == request.FirstInstallment && entry.InstallmentCount == request.Count
-                        && entry.AmountCents == cents && entry.Description.ToUpper() == description
-                    select entry.Id;
-                if (await existing.AnyAsync())
+                        && entry.Installment == request.FirstInstallment
+                    select entry;
+                var currentNames = candidates.Where(e => !e.Cancelled && e.InstallmentCount == request.Count &&
+                    e.AmountCents == cents).Select(e => e.Description);
+                // A parcela corrigida pode continuar aparecendo no arquivo do banco com os dados originais.
+                var entriesWithEdits = candidates.Where(item => db.Set<EntryEvent>().Any(e =>
+                    e.OwnerId == owner && e.EntryId == item.Id && e.Action == "edição"));
+                var originalNames = from entry in entriesWithEdits
+                                    join change in db.Set<EntryEvent>() on entry.Id equals change.EntryId
+                                    where change.OwnerId == owner && change.Action == "criação" && change.AmountCents == cents
+                                    select change.Description;
+                var candidateNames = await currentNames.Concat(originalNames).ToListAsync();
+                if (candidateNames.Contains(description, StringComparer.OrdinalIgnoreCase))
                     return Conflict("Esta parcela já aparece no cartão. Confira a fatura antes de adicionar novamente.");
             }
             if (await active.AnyAsync(x => x.PaidDate != null && x.DueDate >= start && x.DueDate <= end))
@@ -272,7 +286,7 @@ public static partial class PlanningModule
             if (card == null || purchase == null) return Missing();
             if (request.Version != card.Version || purchase.ReversedDate != null) return Conflict();
             var items = await db.Set<Entry>().Where(x =>
-                x.OwnerId == owner && x.CardId == id && x.PurchaseId == purchaseId).ToListAsync();
+                x.OwnerId == owner && x.CardId == id && x.PurchaseId == purchaseId && !x.Cancelled).ToListAsync();
             if (request.Date < purchase.PurchaseDate || request.Date > FinanceModule.Today(ctx) ||
                 items.Any(x => x.PaidDate > request.Date))
                 return Invalid("Estorno precisa ocorrer a partir da compra e dos pagamentos, até hoje.");

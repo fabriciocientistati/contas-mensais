@@ -3,6 +3,7 @@ import { CreditCard, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { brl, dateLabel, errorMessage, moneyText, moneyToCents, months, type ViewProps } from '../finance'
 import api from '../services/api'
 import { Loading, Modal } from '../ui'
+import EditPurchase from './EditPurchase'
 import { useSubmission } from './useSubmission'
 import './planning.css'
 
@@ -61,10 +62,14 @@ export default function Cards({
   const [failure, setFailure] = useState('')
   const [revision, setRevision] = useState(0)
   const [editor, setEditor] = useState<Editor>()
-  const { save, pending, error, setError } = useSubmission(() => {
-    setEditor(undefined)
+  const [purchaseEdit, setPurchaseEdit] = useState<{ card: Card; item: Item }>()
+  function refreshCards() {
     setRevision((n) => n + 1)
     refresh()
+  }
+  const { save, pending, error, setError } = useSubmission(() => {
+    setEditor(undefined)
+    refreshCards()
   })
   useEffect(() => {
     const controller = new AbortController()
@@ -314,10 +319,21 @@ export default function Cards({
                         <span className="tag">Estornada em {dateLabel(item.reversedDate)}</span>
                       ) : (
                         !readOnly && (
-                          <button className="btn small" onClick={() => open({ type: 'refund', card, item })}>
-                            <RotateCcw />
-                            Estornar
-                          </button>
+                          <>
+                            <button
+                              className="btn small"
+                              aria-label={'Editar compra ' + item.description}
+                              onClick={() => setPurchaseEdit({ card, item })}
+                            >
+                              <Pencil /> Editar compra
+                            </button>
+                            <button
+                              className="btn small"
+                              onClick={() => open({ type: 'refund', card, item })}
+                            >
+                              <RotateCcw /> Estornar
+                            </button>
+                          </>
                         )
                       )}
                     </div>
@@ -327,6 +343,17 @@ export default function Cards({
             </section>
           )
         })}
+      {purchaseEdit && !readOnly && (
+        <EditPurchase
+          path={'/cartoes/' + purchaseEdit.card.id + '/compras/' + purchaseEdit.item.purchaseId}
+          cardName={purchaseEdit.card.name}
+          onClose={() => setPurchaseEdit(undefined)}
+          onSaved={() => {
+            setPurchaseEdit(undefined)
+            refreshCards()
+          }}
+        />
+      )}
       {editor && !readOnly && (
         <Modal
           title={title}

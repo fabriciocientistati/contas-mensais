@@ -22,6 +22,9 @@ public static partial class PlanningModule
         group.MapPut("/cartoes/{id:guid}", UpdateCard);
         group.MapPost("/cartoes/{id:guid}/excluir", RemoveCard);
         group.MapPost("/cartoes/{id:guid}/compras", Buy);
+        group.MapGet("/cartoes/{id:guid}/compras/{purchaseId:guid}", GetPurchase);
+        group.MapPost("/cartoes/{id:guid}/compras/{purchaseId:guid}/previa", PreviewPurchaseEdit);
+        group.MapPut("/cartoes/{id:guid}/compras/{purchaseId:guid}", EditPurchase);
         group.MapPut("/cartoes/{id:guid}/compras/{purchaseId:guid}/categoria", ChangePurchaseCategory);
         group.MapPost("/cartoes/{id:guid}/faturas/{due:datetime}/pagar", PayInvoice);
         group.MapPost("/cartoes/{id:guid}/compras/{purchaseId:guid}/estornar", Refund);

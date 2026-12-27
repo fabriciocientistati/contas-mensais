@@ -99,6 +99,119 @@ public sealed class PlanningTests
     }
 
     [Fact]
+    public async Task EdicaoRevisaParcelasPreservaPagamentoEAceitaReativarParcela()
+    {
+        await using var api = new ApiPrivadaFactory();
+        await api.InicializarAsync();
+        using var owner = await api.EntrarAsync(ApiPrivadaFactory.Dono);
+        using var other = await api.EntrarAsync(ApiPrivadaFactory.Comum);
+        var (walletId, categoryId) = await Setup(owner);
+        var card = await Post(owner, "/cartoes", new
+        {
+            requestId = Guid.NewGuid(), name = "Cartão de revisão", limitCents = 50000,
+            closingDay = 10, dueDay = 15, walletId
+        });
+        var cardPath = $"/cartoes/{card.GetProperty("id").GetGuid()}";
+        var imported = new
+        {
+            requestId = Guid.NewGuid(), description = "Descrição do banco", categoryId,
+            purchaseDate = "2025-01-03", amountCents = 9000, count = 3, invoiceDue = "2025-01-15",
+            firstInstallment = 1
+        };
+        var purchase = await Post(owner, cardPath + "/compras", imported);
+        var path = $"{cardPath}/compras/{purchase.GetProperty("id").GetGuid()}";
+        var paid = await Post(owner, cardPath + "/faturas/2025-01-15/pagar", new
+        {
+            requestId = Guid.NewGuid(), date = "2025-01-15", version = purchase.GetProperty("version").GetInt32()
+        });
+        var edit = new
+        {
+            requestId = Guid.NewGuid(), version = paid.GetProperty("version").GetInt32(),
+            description = "Descrição corrigida", amountCents = 6001, count = 2
+        };
+        async Task<JsonElement> Item(int month) =>
+            Assert.Single((await owner.GetFromJsonAsync<JsonElement>($"/cartoes?ano=2025&mes={month}"))[0]
+                .GetProperty("items").EnumerateArray());
+
+        var before = await Item(1);
+        var march = await Item(3);
+        Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync(path)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await other.PutAsJsonAsync(path, edit)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostAsJsonAsync(path + "/previa",
+            edit with { amountCents = 3000 })).StatusCode);
+        var preview = await Post(owner, path + "/previa", edit);
+        var changes = preview.GetProperty("installments");
+        Assert.Equal(3000, changes[0].GetProperty("amountCents").GetInt64());
+        Assert.Equal(3001, changes[1].GetProperty("amountCents").GetInt64());
+        Assert.Equal(JsonValueKind.Null, changes[2].GetProperty("amountCents").ValueKind);
+        Assert.Equal("Descrição do banco", (await Item(1)).GetProperty("description").GetString());
+        Assert.Equal(HttpStatusCode.NoContent, (await owner.PutAsJsonAsync(path, edit)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await owner.PutAsJsonAsync(path, edit)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await owner.PutAsJsonAsync(path, edit with { requestId = Guid.NewGuid() })).StatusCode);
+        var january = await Item(1);
+        foreach (var key in new[] { "id", "paidDate", "amountCents", "dueDate" })
+            Assert.Equal(before.GetProperty(key).ToString(), january.GetProperty(key).ToString());
+        Assert.Equal("Descrição corrigida", january.GetProperty("description").GetString());
+        Assert.Empty((await owner.GetFromJsonAsync<JsonElement>("/cartoes?ano=2025&mes=3"))[0]
+            .GetProperty("items").EnumerateArray());
+
+        Assert.Equal(HttpStatusCode.Conflict, (await owner.PostAsJsonAsync(cardPath + "/compras", imported with
+        {
+            requestId = Guid.NewGuid(), invoiceDue = "2025-02-15", firstInstallment = 2
+        })).StatusCode);
+        var extend = edit with
+        {
+            requestId = Guid.NewGuid(), version = edit.version + 1, amountCents = 12001, count = 4
+        };
+        Assert.Equal(HttpStatusCode.NoContent, (await owner.PutAsJsonAsync(path, extend)).StatusCode);
+        Assert.Equal(march.GetProperty("id").GetGuid(), (await Item(3)).GetProperty("id").GetGuid());
+        Assert.Equal(3000, (await Item(4)).GetProperty("amountCents").GetInt64());
+        var refund = await Post(owner, path + "/estornar", new
+        {
+            requestId = Guid.NewGuid(), version = extend.version + 1, date = "2025-01-16"
+        });
+        Assert.Equal(extend.version + 2, refund.GetProperty("version").GetInt32());
+        Assert.Equal("2025-01-16", (await Item(1)).GetProperty("reversedDate").GetString());
+    }
+
+    [Fact]
+    public async Task EdicaoPreservaValorENumeracaoDasParcelasAnterioresAImportacao()
+    {
+        await using var api = new ApiPrivadaFactory();
+        await api.InicializarAsync();
+        using var owner = await api.EntrarAsync(ApiPrivadaFactory.Dono);
+        var (walletId, categoryId) = await Setup(owner);
+        var card = await Post(owner, "/cartoes", new
+        {
+            requestId = Guid.NewGuid(), name = "Cartão importado", limitCents = 50000,
+            closingDay = 10, dueDay = 28, walletId
+        });
+        var cardPath = $"/cartoes/{card.GetProperty("id").GetGuid()}";
+        var purchase = await Post(owner, cardPath + "/compras", new
+        {
+            requestId = Guid.NewGuid(), description = "Importada a partir de 3/4", categoryId,
+            purchaseDate = "2024-11-03", amountCents = 8000, count = 4, invoiceDue = "2025-01-31",
+            firstInstallment = 3
+        });
+        var path = $"{cardPath}/compras/{purchase.GetProperty("id").GetGuid()}";
+        var edit = new
+        {
+            requestId = Guid.NewGuid(), version = purchase.GetProperty("version").GetInt32(),
+            description = "Compra importada corrigida", amountCents = 10001, count = 5
+        };
+        var preview = await Post(owner, path + "/previa", edit);
+        var rows = preview.GetProperty("installments").EnumerateArray().ToArray();
+        Assert.Equal(new[] { 3, 4, 5 }, rows.Select(row => row.GetProperty("number").GetInt32()));
+        Assert.Equal(new[] { "2025-01-31", "2025-02-28", "2025-03-28" },
+            rows.Select(row => row.GetProperty("dueDate").GetString()));
+        Assert.Equal(new long[] { 2001, 2000, 2000 }, rows.Select(row => row.GetProperty("amountCents").GetInt64()));
+        Assert.Equal(HttpStatusCode.NoContent, (await owner.PutAsJsonAsync(path, edit)).StatusCode);
+        var edited = await owner.GetFromJsonAsync<JsonElement>(path);
+        Assert.Equal(4000, edited.GetProperty("priorCents").GetInt64());
+        Assert.Equal(3, edited.GetProperty("firstInstallment").GetInt32());
+    }
+
+    [Fact]
     public async Task CorrecaoClassificaCompraInteiraELembraCategoriaApenasNoEspaco()
     {
         await using var api = new ApiPrivadaFactory();
