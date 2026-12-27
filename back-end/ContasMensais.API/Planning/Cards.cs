@@ -9,7 +9,9 @@ namespace ContasMensais.API.Planning;
 public static partial class PlanningModule
 {
     private record NewCardRequest(Guid RequestId, string Name, long LimitCents, int ClosingDay, int DueDay, Guid WalletId);
-    private record UpdateCardRequest(Guid RequestId, int Version, long LimitCents, int ClosingDay, int DueDay, Guid WalletId);
+    private record UpdateCardRequest(Guid RequestId, int Version, long LimitCents, int ClosingDay, int DueDay,
+        Guid WalletId,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateOnly? MoveOpenInvoiceMonth = null);
     private record PurchaseRequest(Guid RequestId, string Description, Guid? CategoryId, long AmountCents,
         DateOnly PurchaseDate, int Count, DateOnly? InvoiceDue = null, int FirstInstallment = 1,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool RememberCategory = false,
@@ -91,6 +93,26 @@ public static partial class PlanningModule
             if (card.Version != request.Version) return Conflict();
             if (!await db.Set<Wallet>().AnyAsync(w => w.OwnerId == owner && w.Id == request.WalletId))
                 return Missing();
+
+            if (request.MoveOpenInvoiceMonth is { } month)
+            {
+                if (month.Day != 1 || !ValidMonth(month.Year, month.Month))
+                    return Invalid("Informe o mês da fatura em aberto.");
+                var next = month.AddMonths(1);
+                var due = month.AddDays(Math.Min(request.DueDay, DateTime.DaysInMonth(month.Year, month.Month)) - 1);
+                var entries = await db.Set<Entry>().Where(e => e.OwnerId == owner && e.CardId == id &&
+                    !e.Cancelled && e.DueDate >= month && e.DueDate < next).ToListAsync();
+                var moved = entries.Where(e => e.PaidDate == null && e.DueDate != due).ToArray();
+                if (moved.Length > 0 && entries.Any(e => e.DueDate == due && e.PaidDate != null))
+                    return Conflict("Já existe uma fatura paga no novo vencimento. Escolha outro dia para reunir as compras.");
+                foreach (var entry in moved)
+                {
+                    entry.DueDate = due;
+                    entry.Competence = month;
+                    entry.Version++;
+                    FinanceModule.Record(db, entry, FinanceAccess.User(ctx), "edição", FinanceModule.Today(ctx));
+                }
+            }
 
             card.LimitCents = request.LimitCents;
             card.ClosingDay = request.ClosingDay;

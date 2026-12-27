@@ -117,7 +117,13 @@ export default function Cards({
       else
         void save(
           '/cartoes/' + editor.card.id,
-          { ...terms, version: editor.card.version },
+          {
+            ...terms,
+            version: editor.card.version,
+            ...(data.has('moveInvoice')
+              ? { moveOpenInvoiceMonth: `${year}-${String(month).padStart(2, '0')}-01` }
+              : {}),
+          },
           'Cartão atualizado.',
           'put',
         )
@@ -413,10 +419,20 @@ export default function Cards({
                     </select>
                   </label>
                   {editing && (
-                    <p className="span2 muted">
-                      O novo ciclo vale para as próximas compras. A conta escolhida virá selecionada ao
-                      registrar um pagamento. Os vencimentos e pagamentos já registrados ficam como estão.
-                    </p>
+                    <>
+                      {editing.items.some((item) => !item.reversedDate && !item.paidDate) && (
+                        <label className="span2 document-check">
+                          <input type="checkbox" name="moveInvoice" />
+                          Aplicar o vencimento às compras em aberto de {months[
+                            month - 1
+                          ].toLowerCase()} de {year}
+                        </label>
+                      )}
+                      <p className="span2 muted">
+                        O novo ciclo vale para as próximas compras. Ao marcar a opção, as compras em aberto do
+                        mês selecionado ficam reunidas no novo vencimento. Os pagamentos são preservados.
+                      </p>
+                    </>
                   )}
                 </>
               )}
