@@ -37,6 +37,47 @@ public sealed class FinanceTests
     private static int Version(JsonElement element) => element.GetProperty("version").GetInt32();
 
     [Fact]
+    public async Task AgendaAgrupaFaturaEExcluiContasPagasEForaDosSeteDias()
+    {
+        await using var api = new ApiPrivadaFactory();
+        await api.InicializarAsync();
+        using var client = await api.EntrarAsync(Comum);
+        var today = Today();
+        var walletId = Id(await Wallet(client));
+        var categoryId = Id(await Post(client, "/categorias", new { name = "Categoria da agenda", color = "#106040" }));
+        var card = Id(await Post(client, "/cartoes", new
+        {
+            requestId = Guid.NewGuid(), name = "Cartão da agenda", limitCents = 100_000,
+            closingDay = 20, dueDay = 5, walletId
+        }));
+        async Task<JsonElement> Create(string description, DateOnly dueDate, DateOnly? paidDate = null) =>
+            await Post(client, "/lancamentos", new
+            {
+                requestId = Guid.NewGuid(), kind = "despesa", description, amountCents = 1000,
+                dueDate, paidDate, walletId
+            });
+        await Create("Conta vencida", today.AddDays(-1));
+        await Create("Conta de hoje", today);
+        await Create("Conta paga", today, today);
+        await Create("Conta fora do período", today.AddDays(8));
+        foreach (var amountCents in new[] { 2000, 3000 })
+            await Post(client, $"/cartoes/{card}/compras", new
+            {
+                requestId = Guid.NewGuid(), description = $"Compra {amountCents}", categoryId,
+                purchaseDate = today, invoiceDue = today.AddDays(7), amountCents, count = 1
+            });
+        var agenda = await Read(client.GetAsync("/financeiro/agenda-pagamentos"));
+        Assert.Equal(1, agenda.GetProperty("overdue").GetProperty("count").GetInt32());
+        Assert.Equal(1, agenda.GetProperty("dueToday").GetProperty("count").GetInt32());
+        var week = agenda.GetProperty("nextWeek");
+        Assert.Equal(1, week.GetProperty("count").GetInt32());
+        Assert.Equal(5000, week.GetProperty("amountCents").GetInt64());
+        var invoice = Assert.Single(week.GetProperty("rows").EnumerateArray());
+        Assert.Equal(card, Id(invoice));
+        Assert.True(invoice.GetProperty("invoice").GetBoolean());
+    }
+
+    [Fact]
     public async Task SaldoProjecaoTransferenciaEEstornoSaoConciliaveisSemDuplicarReenvios()
     {
         await using var api = new ApiPrivadaFactory();

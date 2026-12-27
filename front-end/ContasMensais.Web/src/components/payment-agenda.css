@@ -1,0 +1,26 @@
+.payment-agenda .agenda-tiles {
+  margin-bottom: 0.75rem;
+}
+.payment-agenda-row {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.8rem 0;
+  border-top: 1px solid var(--line);
+}
+.payment-agenda-info {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.65rem;
+}
+.payment-agenda-info strong {
+  overflow-wrap: anywhere;
+}
+.payment-agenda-info small {
+  display: block;
+  color: var(--muted);
+}
+.payment-agenda-row .actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}

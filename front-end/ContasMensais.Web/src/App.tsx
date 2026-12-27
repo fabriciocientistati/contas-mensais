@@ -197,12 +197,15 @@ function Workspace({ profile, setProfile, end, logout, offline }: WorkspaceProps
       return
     }
     if (quick && entry.cardId) {
-      change(+entry.dueDate.slice(0, 4), +entry.dueDate.slice(5, 7))
-      go(4)
-      setTargetCard(entry.cardId)
+      viewInvoice(entry.cardId, entry.dueDate)
       return
     }
     setDialog({ entry, quick })
+  }
+  function viewInvoice(cardId: string, dueDate: string) {
+    change(+dueDate.slice(0, 4), +dueDate.slice(5, 7))
+    go(4)
+    setTargetCard(cardId)
   }
   const create = () => setDialog({})
   const wallet = () => setDialog('wallet')
@@ -371,6 +374,8 @@ function Workspace({ profile, setProfile, end, logout, offline }: WorkspaceProps
                 <Dashboard
                   {...props}
                   openAgenda={openAgenda}
+                  offline={offline}
+                  viewInvoice={viewInvoice}
                   budgets={current.budgets}
                   changeMonth={(m) => {
                     if (offline) notify('Conecte-se para mudar o mês.', 'error')

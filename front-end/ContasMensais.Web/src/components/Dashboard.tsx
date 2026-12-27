@@ -9,24 +9,15 @@ import {
   ChevronRight,
   Plus,
   CircleHelp,
-  CalendarCheck,
-  CircleAlert,
 } from 'lucide-react'
-import {
-  brl,
-  months,
-  shortMonth,
-  ym,
-  type Budget,
-  type Entry,
-  type Summary,
-  type ViewProps,
-} from '../finance'
+import { brl, months, shortMonth, ym, type Budget, type Entry, type ViewProps } from '../finance'
 import GraficoTotais from './GraficoTotais'
-import { DueRow } from '../notifications/DueRow'
+import PaymentAgenda from './PaymentAgenda'
 import { Modal } from '../ui'
 type Props = ViewProps & {
   openAgenda: () => void
+  offline: boolean
+  viewInvoice: (id: string, dueDate: string) => void
   budgets: Budget[]
   changeMonth: (m: number) => void
   viewList: (category?: string) => void
@@ -271,40 +262,6 @@ function Spending({ summary, viewList }: Pick<Props, 'summary' | 'viewList'>) {
     </section>
   )
 }
-function Upcoming({
-  summary: s,
-  inspect,
-  readOnly,
-}: {
-  summary: Summary
-  inspect: Props['inspect']
-  readOnly: boolean
-}) {
-  const rows = [...s.overdue, ...s.upcoming]
-  return (
-    <div className="upcoming">
-      {!rows.length ? (
-        <div className="empty">
-          <CalendarCheck />
-          Sem vencimentos pendentes.
-        </div>
-      ) : (
-        rows
-          .slice(0, 5)
-          .map((e) => (
-            <DueRow
-              key={e.id}
-              entry={e}
-              today={s.today}
-              categories={s.categories}
-              inspect={inspect}
-              readOnly={readOnly}
-            />
-          ))
-      )}
-    </div>
-  )
-}
 export default function Dashboard(props: Props) {
   const { summary: s, budgets, changeMonth, planning, viewList, readOnly, newWallet } = props
   return (
@@ -322,30 +279,12 @@ export default function Dashboard(props: Props) {
         </section>
       )}
       <Metrics {...props} />
+      <PaymentAgenda {...props} />
       <div className="dash-grid">
         <GraficoTotais {...props} onSelect={changeMonth} />
         <Spending {...props} />
       </div>
       <div className="dash-grid">
-        <section className="panel">
-          <div className="panel-head">
-            <div>
-              <h2>Próximos vencimentos</h2>
-              {s.overdueCount > 0 ? (
-                <p className="caption late">
-                  <CircleAlert />
-                  {s.overdueCount} em atraso · {brl(s.overdueCents)}
-                </p>
-              ) : (
-                <p className="caption">A partir de hoje</p>
-              )}
-            </div>
-            <button className="link" onClick={props.openAgenda}>
-              Ver agenda <ChevronRight />
-            </button>
-          </div>
-          <Upcoming {...props} />
-        </section>
         <section className="panel">
           <div className="panel-head">
             <div>

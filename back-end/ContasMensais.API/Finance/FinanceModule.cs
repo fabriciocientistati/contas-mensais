@@ -25,6 +25,7 @@ public static partial class FinanceModule
     public static void Map(RouteGroupBuilder group)
     {
         group.MapGet("/financeiro/resumo", Summary);
+        group.MapGet("/financeiro/agenda-pagamentos", PaymentAgenda);
         group.MapGet("/lancamentos", ListEntries);
         group.MapGet("/lancamentos/{id:guid}", GetEntry);
         group.MapGet("/lancamentos/{id:guid}/codigos-pagamento", GetPaymentCodes);
