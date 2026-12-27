@@ -4,6 +4,8 @@ import languagePath from '@tesseract.js-data/por/4.0.0_best_int/por.traineddata.
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { parsePix, type PixDetails } from './pix'
 import { findBoleto, type BoletoDetails } from './boleto'
+import { parseOurocard, type OurocardInvoice, type PdfLine } from './ourocard'
+import { parsePicPayPdf, type PicPayPdfInvoice } from './picpay-pdf'
 
 const supportedImages = new Set(['image/jpeg', 'image/png', 'image/webp'])
 const maxPages = 10
@@ -13,6 +15,24 @@ type ReadDocumentResult = {
   fingerprint: string
   pix: PixDetails | undefined
   boleto: BoletoDetails | undefined
+  ourocard?: OurocardInvoice
+  picpayPdf?: PicPayPdfInvoice
+}
+
+export class PdfPasswordError extends Error {
+  readonly incorrect: boolean
+
+  constructor(incorrect: boolean) {
+    super(
+      incorrect ? 'A senha está incorreta. Confira e tente novamente.' : 'Este PDF está protegido por senha.',
+    )
+    this.incorrect = incorrect
+  }
+}
+
+async function fingerprintOf(bytes: ArrayBuffer) {
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+  return Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
 async function scanPix(canvas: HTMLCanvasElement) {
@@ -42,14 +62,14 @@ export async function readDocument(
   file: File,
   progress: (label: string) => void,
   signal: AbortSignal,
+  password?: string,
 ): Promise<ReadDocumentResult> {
   const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name)
   if (!file.size || file.size > 15 * 1024 * 1024 || (!isPdf && !supportedImages.has(file.type)))
     throw new Error('Escolha um PDF, JPEG, PNG ou WebP de até 15 MB.')
 
   const bytes = await file.arrayBuffer()
-  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
-  const fingerprint = Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('')
+  const fingerprint = await fingerprintOf(bytes)
   const startOcr = async () => {
     progress('Preparando a leitura da imagem…')
     const { createWorker, OEM } = await import('tesseract.js')
@@ -117,22 +137,22 @@ export async function readDocument(
       }
     }
 
-    const { getDocument, GlobalWorkerOptions } = await import('pdfjs-dist')
+    const { getDocument, GlobalWorkerOptions, PasswordException, PasswordResponses } = await import(
+      'pdfjs-dist'
+    )
     GlobalWorkerOptions.workerSrc = pdfWorker
-    const task = getDocument({ data: bytes, useWasm: false, enableXfa: false })
+    const task = getDocument({ data: bytes, password, useWasm: false, enableXfa: false })
     try {
       const pdf = await task.promise
       if (pdf.numPages > maxPages)
         throw new Error('Divida o PDF em arquivos de até 10 páginas e envie um por vez.')
-      const pages: string[] = []
-      let pix: PixDetails | undefined
-      let boleto: BoletoDetails | undefined
+      const pageLines: PdfLine[][] = []
       for (let index = 1; index <= pdf.numPages; index++) {
         signal.throwIfAborted()
         progress('Lendo página ' + index + ' de ' + pdf.numPages + '…')
         const page = await pdf.getPage(index)
         const content = await page.getTextContent()
-        const lines: { y: number; parts: { x: number; text: string }[] }[] = []
+        const lines: PdfLine[] = []
         for (const item of content.items) {
           if (!('str' in item) || !item.str.trim()) continue
           const [x, y] = item.transform.slice(4)
@@ -143,19 +163,48 @@ export async function readDocument(
           }
           line.parts.push({ x, text: item.str })
         }
-        const text = lines
-          .sort((a, b) => b.y - a.y)
-          .map((line) =>
-            line.parts
-              .sort((a, b) => a.x - b.x)
-              .map((part) => part.text)
-              .join(' '),
-          )
-          .join('\n')
+        lines.sort((a, b) => b.y - a.y)
+        for (const line of lines) line.parts.sort((a, b) => a.x - b.x)
+        pageLines.push(lines)
+        page.cleanup()
+      }
+      const textPages = pageLines.map((lines) =>
+        lines.map((line) => line.parts.map((part) => part.text).join(' ')).join('\n'),
+      )
+      const ourocard = parseOurocard(pageLines)
+      if (ourocard) {
+        const identity = new TextEncoder().encode(JSON.stringify(['ourocard', ourocard.due, ourocard.rows]))
+        return {
+          text: '',
+          fingerprint: await fingerprintOf(identity.buffer),
+          pix: undefined,
+          boleto: undefined,
+          ourocard,
+        }
+      }
+      const picpayPdf = parsePicPayPdf(pageLines)
+      if (picpayPdf) {
+        const identity = new TextEncoder().encode(
+          JSON.stringify(['picpay-pdf', picpayPdf.due, picpayPdf.rows]),
+        )
+        return {
+          text: '',
+          fingerprint: await fingerprintOf(identity.buffer),
+          pix: undefined,
+          boleto: undefined,
+          picpayPdf,
+        }
+      }
+      const pages: string[] = []
+      let pix: PixDetails | undefined
+      let boleto: BoletoDetails | undefined
+      for (const [index, text] of textPages.entries()) {
+        signal.throwIfAborted()
         const hasText = /\p{L}/u.test(text) && /\d/.test(text) && text.trim().length >= 25
         pages.push(text)
         boleto ??= findBoleto(text)
         if (!hasText || !pix || !boleto) {
+          const page = await pdf.getPage(index + 1)
           const base = page.getViewport({ scale: 1 })
           const viewport = page.getViewport({ scale: Math.min(3, 2400 / Math.max(base.width, base.height)) })
           const canvas = document.createElement('canvas')
@@ -169,7 +218,7 @@ export async function readDocument(
             if (!hasText) {
               const recognized = await recognize(
                 canvas,
-                'Reconhecendo o texto da página ' + index + '…',
+                'Reconhecendo o texto da página ' + (index + 1) + '…',
                 !!(pix || boleto),
               )
               pages.push(recognized)
@@ -179,12 +228,16 @@ export async function readDocument(
             if (!hasText || signal.aborted) throw error
           } finally {
             canvas.width = 0
+            page.cleanup()
           }
         }
-        page.cleanup()
       }
       signal.throwIfAborted()
       return { text: pages.join('\n'), fingerprint, pix, boleto }
+    } catch (error) {
+      if (error instanceof PasswordException)
+        throw new PdfPasswordError(error.code === PasswordResponses.INCORRECT_PASSWORD)
+      throw error
     } finally {
       await task.destroy()
     }

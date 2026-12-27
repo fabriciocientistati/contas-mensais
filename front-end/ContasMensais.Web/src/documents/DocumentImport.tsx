@@ -19,6 +19,8 @@ import {
 import { suggestPicPayCard, suggestPicPayCategory, type PicPaySource } from './picpay'
 import type { PixDetails } from './pix'
 import { parseBoleto, type BoletoDetails } from './boleto'
+import type { OurocardInvoice } from './ourocard'
+import type { PicPayPdfInvoice } from './picpay-pdf'
 import './documents.css'
 
 type CardBrief = { id: string; name: string }
@@ -56,7 +58,11 @@ function Review({
     pix?: PixDetails
     boleto?: BoletoDetails
     codeOnly?: boolean
+    ourocard?: OurocardInvoice
+    picpayPdf?: PicPayPdfInvoice
   }>()
+  const [lockedFile, setLockedFile] = useState<File>()
+  const passwordInput = useRef<HTMLInputElement>(null)
   const [boletoInput, setBoletoInput] = useState('')
   const [boletoNotice, setBoletoNotice] = useState('')
   const [pixNotice, setPixNotice] = useState('')
@@ -91,18 +97,25 @@ function Review({
   const selected = rows.filter((row) => row.selected && !saved.includes(row.id))
   const hadResults = saved.length > 0
   const disabled = !!busy
-  const endings = [...new Set(picpay?.rows.map((row) => row.cardEnding))].sort()
+  const picpayPdf = document?.picpayPdf
+  const picpayInvoice = picpay ?? picpayPdf
+  const endings = [...new Set(picpayInvoice?.rows.map((row) => row.cardEnding))].sort()
   const pageCount = Math.max(1, Math.ceil(rows.length / pageSize))
-  const visibleRows = picpay ? rows.slice(page * pageSize, (page + 1) * pageSize) : rows
+  const ourocard = document?.ourocard
+  const paginated = !!(picpayInvoice || ourocard)
+  const visibleRows = paginated ? rows.slice(page * pageSize, (page + 1) * pageSize) : rows
   const source = picpay ?? document
   const missingCategory = selected.filter((row) => !row.categoryId).length
 
   function destination(row: Draft) {
-    if (!picpay || !row.cardEnding) return cardId
+    if (!picpayInvoice || !row.cardEnding) return cardId
     return mappedCards[row.cardEnding] ?? suggestPicPayCard(row.cardEnding, cards)
   }
 
   useEffect(() => () => abort.current?.abort(), [])
+  useEffect(() => {
+    if (lockedFile && !disabled) passwordInput.current?.focus()
+  }, [lockedFile, disabled])
   useEffect(() => {
     const controller = new AbortController()
     api
@@ -131,13 +144,16 @@ function Review({
       .then(({ data }) => {
         setCards(data)
         setCardsError('')
-        if (data.length === 1) setCardId(data[0].id)
+        if (ourocard) {
+          const matches = data.filter(({ name }) => /\b(?:ourocard|banco\s+do\s+brasil|bb)\b/i.test(name))
+          setCardId(matches.length === 1 ? matches[0].id : '')
+        } else if (data.length === 1) setCardId(data[0].id)
       })
       .catch((reason) => {
         if (!controller.signal.aborted) setCardsError(errorMessage(reason))
       })
     return () => controller.abort()
-  }, [card, year, month])
+  }, [card, year, month, ourocard])
 
   function suggestions(text: string, type: DocumentKind, pix?: PixDetails, boleto?: BoletoDetails) {
     const result = parseDocument(text, type, summary.today)
@@ -219,7 +235,7 @@ function Review({
     setBoletoInput('')
   }
 
-  async function scan(file?: File) {
+  async function scan(file?: File, password?: string) {
     if (!file || disabled) return
     const controller = new AbortController()
     abort.current?.abort()
@@ -227,21 +243,62 @@ function Review({
     setError('')
     setBusy('Preparando o documento…')
     try {
-      const { readDocument } = await import('./read')
+      const { readDocument, PdfPasswordError } = await import('./read')
       const result = await readDocument(
         file,
         (label) => {
           if (!controller.signal.aborted) setBusy(label)
         },
         controller.signal,
-      )
-      if (controller.signal.aborted) return
-      suggestions(
-        result.text,
-        identify(result.text, !!(result.pix || result.boleto)),
-        result.pix,
-        result.boleto,
-      )
+        password,
+      ).catch((reason: unknown) => {
+        if (!(reason instanceof PdfPasswordError)) throw reason
+        if (!controller.signal.aborted) {
+          setLockedFile(file)
+          if (reason.incorrect) setError(reason.message)
+        }
+        return undefined
+      })
+      if (!result || controller.signal.aborted) return
+      setLockedFile(undefined)
+      const statement = result.ourocard ?? result.picpayPdf
+      if (statement) {
+        const bank = result.ourocard ? 'Ourocard' : 'PicPay'
+        const source = statement
+        if (!source.rows.length)
+          throw new Error('Nenhuma compra em reais foi identificada na fatura atual do ' + bank + '.')
+        if (source.rows.length > 250)
+          throw new Error('A fatura tem mais de 250 compras. Divida o PDF para importar.')
+        setKind('card')
+        setInvoice(true)
+        setDue(source.due)
+        setCardId('')
+        setMappedCards({})
+        setPixNotice('')
+        setBoletoNotice('')
+        setSkipped(0)
+        setPage(0)
+        setRows(
+          source.rows.map((row, id) => ({
+            ...row,
+            id,
+            selected: true,
+            value: moneyText(row.cents),
+            sourceLine: 'line' in row ? row.line : undefined,
+            categoryId:
+              remembered.get(merchantKey(row.description)) ||
+              suggestCategory(row.description, summary.categories) ||
+              otherCategory,
+          })),
+        )
+      } else {
+        suggestions(
+          result.text,
+          identify(result.text, !!(result.pix || result.boleto)),
+          result.pix,
+          result.boleto,
+        )
+      }
       setDocument({ ...result, name: file.name })
       setSaved([])
       setFailed({})
@@ -286,7 +343,9 @@ function Review({
     }
     if (card && selected.some((row) => !destination(row))) {
       setError(
-        picpay ? 'Escolha o cartão para cada final com compras selecionadas.' : 'Escolha o cartão da compra.',
+        picpayInvoice
+          ? 'Escolha o cartão para cada final com compras selecionadas.'
+          : 'Escolha o cartão da compra.',
       )
       return
     }
@@ -304,7 +363,7 @@ function Review({
           (!Number.isInteger(row.first) || row.first < 1 || row.first > row.count || due < row.date)),
     )
     if (badRow) {
-      if (picpay) setPage(Math.floor(badRow.id / pageSize))
+      if (paginated) setPage(Math.floor(badRow.id / pageSize))
       setError(
         (badRow.sourceLine ? 'Linha ' + badRow.sourceLine + '. ' : '') +
           'Revise data, valor, categoria e parcelas deste lançamento.',
@@ -372,13 +431,59 @@ function Review({
 
   return (
     <Modal
-      title={picpay ? 'Conferir fatura do PicPay' : 'Lançar de foto ou PDF'}
+      title={
+        picpayInvoice
+          ? 'Conferir fatura do PicPay'
+          : ourocard
+            ? 'Conferir fatura do Ourocard'
+            : 'Lançar de foto ou PDF'
+      }
       wide
       className="document-import"
       onClose={() => !disabled && close()}
     >
       <div className="document-stack">
-        {!source ? (
+        {lockedFile ? (
+          <form
+            className="document-stack"
+            onSubmit={(event) => {
+              event.preventDefault()
+              const form = event.currentTarget
+              const password = String(new FormData(form).get('pdfPassword') ?? '')
+              form.reset()
+              if (password) void scan(lockedFile, password)
+            }}
+          >
+            <p>Digite a senha para abrir este PDF no navegador.</p>
+            <label className="field">
+              Senha do PDF
+              <input
+                type="password"
+                name="pdfPassword"
+                ref={passwordInput}
+                autoComplete="off"
+                required
+                disabled={disabled}
+              />
+            </label>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn"
+                disabled={disabled}
+                onClick={() => {
+                  setLockedFile(undefined)
+                  setError('')
+                }}
+              >
+                Escolher outro arquivo
+              </button>
+              <button className="btn primary" disabled={disabled}>
+                Desbloquear PDF
+              </button>
+            </div>
+          </form>
+        ) : !source ? (
           <>
             <div className="document-drop">
               <FileScan size={28} />
@@ -455,7 +560,7 @@ function Review({
                 : 'Ao registrar, o app lembra as categorias que você corrigir por compra neste espaço.'}
             </p>
             <div className="document-grid">
-              {!picpay && document && (
+              {!picpayInvoice && document && !ourocard && (
                 <label className="field">
                   Tipo do documento
                   <select
@@ -482,7 +587,7 @@ function Review({
                   </select>
                 </label>
               )}
-              {card && !picpay && (
+              {card && !picpayInvoice && (
                 <label className="field">
                   Cartão deste espaço
                   <select
@@ -502,7 +607,7 @@ function Review({
                   )}
                 </label>
               )}
-              {card && !picpay && (
+              {card && !picpayInvoice && !ourocard && (
                 <label className="document-check">
                   <input
                     type="checkbox"
@@ -527,16 +632,39 @@ function Review({
                 </label>
               )}
             </div>
-            {picpay && (
+            {picpayInvoice && (
               <>
                 <p className="muted">
                   Associe os finais da fatura aos cartões cadastrados. Escolha o mesmo cartão para os finais
                   que fazem parte da mesma fatura.
                 </p>
                 <div className="document-grid">
+                  {picpayPdf && endings.length > 1 && cards.length > 0 && (
+                    <label className="field">
+                      Usar o mesmo cartão para toda a fatura
+                      <select
+                        value=""
+                        disabled={disabled || hadResults}
+                        onChange={(event) => {
+                          const cardId = event.target.value
+                          if (cardId)
+                            setMappedCards(Object.fromEntries(endings.map((ending) => [ending, cardId])))
+                        }}
+                      >
+                        <option value="">Escolher cartão</option>
+                        {cards.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
                   {endings.map((ending) => (
                     <label className="field" key={ending}>
-                      Cartão para final {ending}
+                      {ending === 'principal'
+                        ? 'Cartão para lançamentos sem final impresso'
+                        : 'Cartão para final ' + ending}
                       <select
                         value={mappedCards[ending] ?? suggestPicPayCard(ending, cards)}
                         disabled={
@@ -562,20 +690,21 @@ function Review({
                     {cardsError || 'Cadastre um cartão neste espaço para importar as compras.'}
                   </p>
                 )}
-                {(picpay.skipped > 0 || picpay.issues.length > 0) && (
+                {(picpayInvoice.skipped > 0 || picpayInvoice.issues.length > 0) && (
                   <div className="notice">
-                    {picpay.skipped > 0 && (
+                    {picpayInvoice.skipped > 0 && (
                       <p>
-                        {picpay.skipped} pagamento(s), crédito(s) ou estorno(s) ficaram fora da importação.
+                        {picpayInvoice.skipped} pagamento(s), crédito(s) ou estorno(s) ficaram fora da
+                        importação.
                       </p>
                     )}
-                    {picpay.issues.length > 0 && (
+                    {picpayInvoice.issues.length > 0 && (
                       <details>
                         <summary>
-                          {picpay.issues.length} linha(s) com dados inválidos ficaram fora da prévia
+                          {picpayInvoice.issues.length} linha(s) com dados inválidos ficaram fora da prévia
                         </summary>
                         <ul>
-                          {picpay.issues.map((issue) => (
+                          {picpayInvoice.issues.map((issue) => (
                             <li key={issue.line}>
                               Linha {issue.line}. {issue.reason}
                             </li>
@@ -598,7 +727,26 @@ function Review({
                 {skipped} linha(s) de crédito, pagamento ou com parcela inválida ficaram fora das sugestões.
               </p>
             )}
-            {picpay && (
+            {ourocard && ourocard.skipped + ourocard.future + ourocard.invalid > 0 && (
+              <div className="notice">
+                {ourocard.skipped > 0 && (
+                  <p>{ourocard.skipped} pagamento(s), crédito(s) ou estorno(s) ignorados.</p>
+                )}
+                {ourocard.future > 0 && (
+                  <p>
+                    {ourocard.future} linha(s) da projeção da próxima fatura ficaram fora. As parcelas futuras
+                    já são geradas a partir das compras selecionadas.
+                  </p>
+                )}
+                {ourocard.invalid > 0 && (
+                  <p>
+                    {ourocard.invalid} linha(s) sem valor reconhecido em reais ou com dados incompletos.
+                    Confira o PDF original.
+                  </p>
+                )}
+              </div>
+            )}
+            {paginated && (
               <div className="document-review-bar">
                 <p className="muted">
                   {rows.length} compras · {selected.length} selecionadas · {saved.length} registradas
@@ -676,7 +824,8 @@ function Review({
                     </div>
                     {row.cardEnding && (
                       <small>
-                        Final {row.cardEnding} · {row.bankCategory || 'Categoria de origem não informada'}
+                        {row.cardEnding === 'principal' ? 'Final não impresso' : 'Final ' + row.cardEnding}
+                        {!picpayPdf && ' · ' + (row.bankCategory || 'Categoria de origem não informada')}
                       </small>
                     )}
                     <div className="document-grid">
@@ -781,7 +930,7 @@ function Review({
                 )
               })}
             </div>
-            {!picpay && rows.length < rowLimit && (
+            {!paginated && rows.length < rowLimit && (
               <button
                 type="button"
                 className="btn small"
@@ -802,7 +951,7 @@ function Review({
                 <Plus size={15} /> Adicionar linha
               </button>
             )}
-            {document && (
+            {document && !ourocard && !picpayPdf && (
               <details>
                 <summary>Ver texto reconhecido</summary>
                 <pre>
