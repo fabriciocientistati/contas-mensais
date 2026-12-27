@@ -39,6 +39,38 @@ public sealed class PlanningTests
         Assert.Equal(DateOnly.Parse(expected), PlanningModule.InvoiceDate(DateOnly.Parse(date), close, due, offset));
 
     [Fact]
+    public async Task VisaoDoCartaoSomaProximoVencimentoEParcelasDosMesesSeguintes()
+    {
+        await using var api = new ApiPrivadaFactory();
+        await api.InicializarAsync();
+        using var client = await api.EntrarAsync(ApiPrivadaFactory.Dono);
+        var (walletId, categoryId) = await Setup(client);
+        var card = await Post(client, "/cartoes", new
+        {
+            requestId = Guid.NewGuid(), name = "Cartão da visão", limitCents = 50000,
+            closingDay = 10, dueDay = 15, walletId
+        });
+        var path = $"/cartoes/{card.GetProperty("id").GetGuid()}/compras";
+        await Post(client, path, new
+        {
+            requestId = Guid.NewGuid(), description = "Parcelada", categoryId,
+            purchaseDate = "2025-01-03", amountCents = 9000, count = 3, invoiceDue = "2025-01-15"
+        });
+        await Post(client, path, new
+        {
+            requestId = Guid.NewGuid(), description = "À vista na próxima", categoryId,
+            purchaseDate = "2025-01-08", amountCents = 2000, count = 1, invoiceDue = "2025-02-15"
+        });
+        var data = (await client.GetFromJsonAsync<JsonElement>("/cartoes" + Month + "&visao=true"))[0];
+        var outlook = data.GetProperty("outlook");
+        Assert.Single(data.GetProperty("items").EnumerateArray());
+        Assert.Equal("2025-02-15", outlook.GetProperty("nextDueDate").GetString());
+        Assert.Equal(5000, outlook.GetProperty("nextCents").GetInt64());
+        Assert.Equal(2, outlook.GetProperty("installmentCount").GetInt32());
+        Assert.Equal(6000, outlook.GetProperty("installmentCents").GetInt64());
+    }
+
+    [Fact]
     public async Task EditaCartaoSemMoverParcelasEAplicaNovaContaAoPagar()
     {
         await using var api = new ApiPrivadaFactory();

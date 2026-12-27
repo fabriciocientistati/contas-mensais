@@ -26,7 +26,7 @@ public static partial class PlanningModule
             .OrderBy(x => x.Name).Select(x => new { x.Id, x.Name }).ToListAsync());
     }
 
-    private static async Task<IResult> Cards(HttpContext ctx, AppDbContext db, int ano, int mes)
+    private static async Task<IResult> Cards(HttpContext ctx, AppDbContext db, int ano, int mes, bool visao = false)
     {
         if (!ValidMonth(ano, mes)) return Invalid("Informe o mês e o ano.");
         var owner = FinanceAccess.Owner(ctx);
@@ -54,12 +54,34 @@ public static partial class PlanningModule
                                item.Installment, item.InstallmentCount, item.ContractCents
                            }).ToListAsync();
         var byCard = items.ToLookup(x => x.CardId);
+        Dictionary<Guid, CardOutlook> outlook = [];
+        if (visao)
+        {
+            var future = entries.Where(e => !e.Cancelled && e.PaidDate == null && e.DueDate >= next);
+            var firstDates = future.GroupBy(e => e.CardId).Select(g => new { CardId = g.Key, DueDate = g.Min(e => e.DueDate) });
+            var nextBills = await (from e in future
+                                   join d in firstDates on new { e.CardId, e.DueDate } equals new { d.CardId, d.DueDate }
+                                   group e by new { e.CardId, e.DueDate } into g
+                                   select new { Id = g.Key.CardId!.Value, g.Key.DueDate, Total = g.Sum(e => e.AmountCents) })
+                .ToDictionaryAsync(x => x.Id);
+            var installments = await future.Where(e => e.InstallmentCount > 1).GroupBy(e => e.CardId!.Value)
+                .Select(g => new { Id = g.Key, Count = g.Count(), Total = g.Sum(e => e.AmountCents) })
+                .ToDictionaryAsync(x => x.Id);
+            foreach (var c in cards)
+            {
+                var bill = nextBills.GetValueOrDefault(c.Id);
+                var remaining = installments.GetValueOrDefault(c.Id);
+                outlook[c.Id] = new CardOutlook(bill?.DueDate, bill?.Total ?? 0, remaining?.Count ?? 0, remaining?.Total ?? 0);
+            }
+        }
         return Results.Ok(cards.Select(c => new
         {
             c.Id, c.Name, c.LimitCents, c.ClosingDay, c.DueDay, c.WalletId, c.Version,
-            OpenCents = openAmounts.GetValueOrDefault(c.Id), Items = byCard[c.Id]
+            OpenCents = openAmounts.GetValueOrDefault(c.Id), Items = byCard[c.Id], Outlook = outlook.GetValueOrDefault(c.Id)
         }));
     }
+
+    private sealed record CardOutlook(DateOnly? NextDueDate, long NextCents, int InstallmentCount, long InstallmentCents);
 
     private static Task<IResult> NewCard(HttpContext ctx, AppDbContext db, NewCardRequest request) =>
         FinanceModule.Execute(ctx, db, request.RequestId, request, async () =>

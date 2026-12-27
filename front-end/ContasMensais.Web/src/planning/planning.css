@@ -170,6 +170,20 @@
 .p-bill p {
   margin: 7px 0 14px;
 }
+.p-card-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 142px), 1fr));
+  gap: 10px;
+}
+.p-card-metrics small,
+.p-card-metrics .link {
+  display: block;
+  margin-top: 7px;
+}
+.p-bills {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr));
+  margin-bottom: 14px;
+}
 .p-notice {
   padding: 14px;
   background: #eef7f3;

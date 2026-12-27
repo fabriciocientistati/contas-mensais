@@ -30,6 +30,12 @@ type Card = {
   openCents: number
   version: number
   items: Item[]
+  outlook: {
+    nextDueDate: string | null
+    nextCents: number
+    installmentCount: number
+    installmentCents: number
+  } | null
 }
 type Editor =
   | { type: 'card' }
@@ -57,12 +63,15 @@ export default function Cards({
   refresh,
   readOnly,
   targetCard,
-}: ViewProps & { targetCard?: string }) {
+  viewInvoice,
+}: ViewProps & { targetCard?: string; viewInvoice: (cardId: string, date: string) => void }) {
   const [cards, setCards] = useState<Card[]>()
   const [failure, setFailure] = useState('')
   const [revision, setRevision] = useState(0)
   const [editor, setEditor] = useState<Editor>()
   const [purchaseEdit, setPurchaseEdit] = useState<{ card: Card; item: Item }>()
+  const [editedDueDay, setEditedDueDay] = useState('')
+  const [moveInvoice, setMoveInvoice] = useState(false)
   function refreshCards() {
     setRevision((n) => n + 1)
     refresh()
@@ -75,7 +84,7 @@ export default function Cards({
     const controller = new AbortController()
     setFailure('')
     api
-      .get<Card[]>('/cartoes', { params: { ano: year, mes: month }, signal: controller.signal })
+      .get<Card[]>('/cartoes', { params: { ano: year, mes: month, visao: true }, signal: controller.signal })
       .then(({ data }) => {
         if (!controller.signal.aborted) setCards(data)
       })
@@ -87,6 +96,8 @@ export default function Cards({
 
   function open(value: Editor) {
     setError('')
+    setEditedDueDay(value.type === 'edit' ? String(value.card.dueDay) : '')
+    setMoveInvoice(false)
     setEditor(value)
   }
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -179,6 +190,19 @@ export default function Cards({
   }
   const title = editor ? titles[editor.type] : ''
   const editing = editor?.type === 'edit' ? editor.card : undefined
+  const openItems = editing?.items.filter((item) => !item.reversedDate && !item.paidDate) ?? []
+  const day = Number(editedDueDay)
+  const destination =
+    Number.isInteger(day) && day >= 1 && day <= 31
+      ? `${year}-${String(month).padStart(2, '0')}-${String(Math.min(day, new Date(Date.UTC(year, month, 0)).getUTCDate())).padStart(2, '0')}`
+      : ''
+  const moved = openItems.filter((item) => item.dueDate !== destination)
+  const destinationPaid = !!(
+    moveInvoice &&
+    destination &&
+    moved.length &&
+    editing?.items.some((item) => item.dueDate === destination && item.paidDate && !item.reversedDate)
+  )
 
   return (
     <div className="p-stack">
@@ -208,7 +232,12 @@ export default function Cards({
         .sort((a, b) => Number(b.id === targetCard) - Number(a.id === targetCard))
         .map((card) => {
           const invoices = invoicesByDate(card.items)
+          const invoiceTotal = invoices
+            .flatMap(([, items]) => items)
+            .reduce((sum, item) => sum + item.amountCents, 0)
           const paymentAccount = summary.wallets.find((w) => w.id === card.walletId)?.name
+          const outlook = card.outlook
+          const nextDue = outlook?.nextDueDate
           return (
             <section className="panel" key={card.id}>
               <div className="panel-head">
@@ -262,14 +291,48 @@ export default function Cards({
                       {paymentAccount && <span>Conta padrão · {paymentAccount}</span>}
                     </div>
                   </div>
+                  <div className="p-card-metrics">
+                    <div className="p-bill">
+                      <span>
+                        {summary.today.slice(0, 7) === `${year}-${String(month).padStart(2, '0')}`
+                          ? 'Fatura atual'
+                          : 'Fatura do mês selecionado'}
+                      </span>
+                      <strong>{brl(invoiceTotal)}</strong>
+                      <small className="muted">
+                        {invoices.length
+                          ? `${invoices.length} ${invoices.length === 1 ? 'vencimento' : 'vencimentos'}`
+                          : 'Sem compras no mês'}
+                      </small>
+                    </div>
+                    <div className="p-bill">
+                      <span>Próxima fatura em aberto</span>
+                      <strong>{nextDue ? brl(outlook.nextCents) : '—'}</strong>
+                      {nextDue ? (
+                        <button
+                          className="link"
+                          onClick={() => viewInvoice(card.id, nextDue)}
+                          aria-label={'Ver fatura de ' + dateLabel(nextDue)}
+                        >
+                          {dateLabel(nextDue)}
+                        </button>
+                      ) : (
+                        <small className="muted">Sem fatura após este mês</small>
+                      )}
+                    </div>
+                    <div className="p-bill">
+                      <span>Parcelas futuras</span>
+                      <strong>{brl(outlook?.installmentCents ?? 0)}</strong>
+                      <small className="muted">
+                        {outlook?.installmentCount ?? 0}{' '}
+                        {outlook?.installmentCount === 1 ? 'parcela em aberto' : 'parcelas em aberto'} após
+                        este mês
+                      </small>
+                    </div>
+                  </div>
+                </div>
+                {invoices.length > 0 && (
                   <div className="p-bills">
-                    {!invoices.length && (
-                      <div className="p-bill">
-                        <span>Fatura de {months[month - 1].toLowerCase()}</span>
-                        <strong>{brl(0)}</strong>
-                        <p className="muted">Sem compras com vencimento neste mês.</p>
-                      </div>
-                    )}
                     {invoices.map(([due, items]) => {
                       const total = items.reduce((sum, item) => sum + item.amountCents, 0)
                       const settled = items[0].paidDate
@@ -277,7 +340,9 @@ export default function Cards({
                       return (
                         <div className="p-bill" key={due}>
                           <div className="p-line">
-                            <span>Fatura de {months[month - 1].toLowerCase()}</span>
+                            <h3>
+                              Fatura · {due.slice(8, 10)} de {months[month - 1].toLowerCase()}
+                            </h3>
                             <span className={'tag ' + (settled ? 'green' : overdue ? 'red' : 'amber')}>
                               {settled ? 'Paga' : overdue ? 'Vencida' : 'Em aberto'}
                             </span>
@@ -301,7 +366,7 @@ export default function Cards({
                       )
                     })}
                   </div>
-                </div>
+                )}
                 {card.items.map((item) => (
                   <article className="p-item p-line" key={item.id}>
                     <div>
@@ -408,7 +473,8 @@ export default function Cards({
                       type="number"
                       min="1"
                       max="31"
-                      defaultValue={editing?.dueDay}
+                      value={editing ? editedDueDay : undefined}
+                      onChange={editing ? (event) => setEditedDueDay(event.target.value) : undefined}
                       required
                     />
                   </label>
@@ -420,14 +486,40 @@ export default function Cards({
                   </label>
                   {editing && (
                     <>
-                      {editing.items.some((item) => !item.reversedDate && !item.paidDate) && (
+                      {openItems.length > 0 && (
                         <label className="span2 document-check">
-                          <input type="checkbox" name="moveInvoice" />
-                          Aplicar o vencimento às compras em aberto de {months[
-                            month - 1
-                          ].toLowerCase()} de {year}
+                          <input
+                            type="checkbox"
+                            name="moveInvoice"
+                            checked={moveInvoice}
+                            onChange={(event) => setMoveInvoice(event.target.checked)}
+                          />
+                          Aplicar o vencimento às compras em aberto de {months[month - 1].toLowerCase()} de{' '}
+                          {year}
                         </label>
                       )}
+                      {moveInvoice &&
+                        destination &&
+                        (destinationPaid ? (
+                          <p className="span2 error-text" role="alert">
+                            Já existe uma fatura paga em {dateLabel(destination)}. Escolha outro dia para
+                            reunir as compras.
+                          </p>
+                        ) : (
+                          <div className="span2 p-notice" aria-live="polite">
+                            <strong>
+                              {brl(openItems.reduce((sum, item) => sum + item.amountCents, 0))} na fatura de{' '}
+                              {dateLabel(destination)}
+                            </strong>
+                            <div>
+                              {moved.length === 0
+                                ? 'Nenhum lançamento em aberto precisa mudar de data.'
+                                : moved.length === 1
+                                  ? '1 lançamento em aberto vai mudar de data.'
+                                  : moved.length + ' lançamentos em aberto vão mudar de data.'}
+                            </div>
+                          </div>
+                        ))}
                       <p className="span2 muted">
                         O novo ciclo vale para as próximas compras. Ao marcar a opção, as compras em aberto do
                         mês selecionado ficam reunidas no novo vencimento. Os pagamentos são preservados.
@@ -541,7 +633,7 @@ export default function Cards({
                 className={
                   'btn ' + (editor.type === 'refund' || editor.type === 'delete' ? 'danger' : 'primary')
                 }
-                disabled={pending}
+                disabled={pending || destinationPaid}
               >
                 {pending
                   ? editor.type === 'delete'

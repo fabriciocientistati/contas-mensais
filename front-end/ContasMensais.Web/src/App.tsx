@@ -399,7 +399,7 @@ function Workspace({ profile, setProfile, end, logout, offline }: WorkspaceProps
               )}
               {page === 2 && <Planning key={period} {...props} />}
               {page === 3 && <Accounts {...props} />}
-              {page === 4 && <Cards key={period} {...props} targetCard={targetCard} />}
+              {page === 4 && <Cards key={period} {...props} targetCard={targetCard} viewInvoice={viewInvoice} />}
             </div>
           )}
         </div>
