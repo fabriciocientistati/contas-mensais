@@ -35,6 +35,7 @@ type Draft = Omit<DocumentRow, 'cents'> & {
 }
 const rowLimit = 60
 const pageSize = 12
+const createOtherCategory = 'criar-outros'
 const blankRow = { description: '', date: '', cents: 0, count: 1, first: 1 }
 
 function Review({
@@ -45,6 +46,9 @@ function Review({
   close,
   picpay,
 }: ViewProps & { close: () => void; picpay?: PicPaySource }) {
+  const otherCategory =
+    summary.categories.find((category) => category.name.trim().toLowerCase() === 'outros')?.id ??
+    createOtherCategory
   const [document, setDocument] = useState<{
     text: string
     fingerprint: string
@@ -65,7 +69,7 @@ function Review({
         value: moneyText(row.cents),
         selected: true,
         sourceLine: row.line,
-        categoryId: suggestPicPayCategory(row, summary.categories),
+        categoryId: suggestPicPayCategory(row, summary.categories) || otherCategory,
       })) ?? [],
   )
   const [invoice, setInvoice] = useState(!!picpay)
@@ -192,7 +196,8 @@ function Review({
                 boleto?.electricity ? 'Energia elétrica' : (pix?.merchant ?? ''),
                 summary.categories,
               )
-            : ''),
+            : '') ||
+          otherCategory,
         selected: true,
       })),
     )
@@ -314,6 +319,10 @@ function Review({
       try {
         const cents = moneyToCents(row.value)
         const targetCard = destination(row)
+        const category =
+          row.categoryId === createOtherCategory
+            ? { categoryId: null, defaultToOther: true }
+            : { categoryId: row.categoryId || null }
         const requestId = await documentRequestId(
           !card && document?.boleto ? 'boleto:' + document.boleto.barcode : source.fingerprint,
           row.sourceLine ?? row.id,
@@ -323,7 +332,7 @@ function Review({
           await api.post('/cartoes/' + targetCard + '/compras', {
             requestId,
             description: row.description.trim(),
-            categoryId: row.categoryId,
+            ...category,
             amountCents: invoice ? cents * row.count : cents,
             purchaseDate: row.date,
             count: row.count,
@@ -337,7 +346,7 @@ function Review({
             description: row.description.trim(),
             dueDate: row.date,
             amountCents: cents,
-            categoryId: row.categoryId || null,
+            ...category,
             fromDocument: true,
             ...(kind === 'boleto' && (document?.boleto || document?.pix)
               ? {
@@ -710,11 +719,20 @@ function Review({
                           onChange={(event) => changeCategory(row.id, event.target.value)}
                         >
                           <option value="">{card ? 'Selecione' : 'Sem categoria'}</option>
-                          {summary.categories.map((category) => (
-                            <option key={category.id} value={category.id}>
-                              {category.name}
-                            </option>
-                          ))}
+                          {(row.categoryId === createOtherCategory ||
+                            otherCategory === createOtherCategory) && (
+                            <option value={createOtherCategory}>Outros</option>
+                          )}
+                          {summary.categories
+                            .filter(
+                              (category) =>
+                                row.categoryId !== createOtherCategory || category.id !== otherCategory,
+                            )
+                            .map((category) => (
+                              <option key={category.id} value={category.id}>
+                                {category.name}
+                              </option>
+                            ))}
                         </select>
                         {row.categoryId &&
                           !row.categoryEdited &&
@@ -771,7 +789,13 @@ function Review({
                 onClick={() =>
                   setRows((previous) => [
                     ...previous,
-                    { ...blankRow, id: previous.length, value: '', categoryId: '', selected: true },
+                    {
+                      ...blankRow,
+                      id: previous.length,
+                      value: '',
+                      categoryId: otherCategory,
+                      selected: true,
+                    },
                   ])
                 }
               >

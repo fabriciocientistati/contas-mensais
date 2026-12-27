@@ -1,5 +1,5 @@
 import { useState, useEffect, type FormEvent } from 'react'
-import { ArrowRightLeft, Wallet as WalletIcon, Landmark, PiggyBank, Pencil, Plus } from 'lucide-react'
+import { ArrowRightLeft, Wallet as WalletIcon, Landmark, PiggyBank, Pencil, Plus, Trash2 } from 'lucide-react'
 import {
   brl,
   dateLabel,
@@ -29,6 +29,7 @@ export function AccountDialog({
 }: ViewProps & { edit: Editor; onClose: () => void }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const [requestId, setRequestId] = useState(() => crypto.randomUUID())
   const w = edit.type === 'carteiras' ? edit.wallet : undefined
   const category = edit.type === 'categorias' ? edit.category : undefined
@@ -37,6 +38,22 @@ export function AccountDialog({
   const title = transfer
     ? 'Transferir entre contas'
     : (current ? 'Editar ' : 'Nova ') + (edit.type === 'categorias' ? 'categoria' : 'conta financeira')
+  async function remove(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!w || busy || readOnly) return
+    setError('')
+    setBusy(true)
+    try {
+      await api.post('/carteiras/' + w.id + '/excluir', { requestId, version: w.version })
+      refresh()
+      onClose()
+      notify('Conta financeira excluída.')
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy || readOnly) return
@@ -67,6 +84,40 @@ export function AccountDialog({
       setBusy(false)
     }
   }
+  if (confirmDelete && w)
+    return (
+      <Modal title="Excluir conta financeira" subtitle={w.name} onClose={() => !busy && onClose()}>
+        <form onSubmit={remove}>
+          <p className="muted">
+            Só é possível excluir contas sem lançamentos, transferências ou cartões vinculados.
+          </p>
+          {w.openingCents !== 0 && (
+            <p className="muted">O saldo inicial de {brl(w.openingCents)} sairá do saldo consolidado.</p>
+          )}
+          {error && (
+            <p className="error-text" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="modal-footer">
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              onClick={() => {
+                setConfirmDelete(false)
+                setError('')
+              }}
+            >
+              Voltar
+            </button>
+            <button className="btn danger" disabled={readOnly || busy}>
+              {busy ? 'Excluindo…' : 'Confirmar exclusão'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    )
   return (
     <Modal
       title={title}
@@ -159,6 +210,19 @@ export function AccountDialog({
           </p>
         )}
         <div className="modal-footer">
+          {w && !readOnly && (
+            <button
+              type="button"
+              className="btn danger"
+              disabled={busy}
+              onClick={() => {
+                setError('')
+                setConfirmDelete(true)
+              }}
+            >
+              <Trash2 /> Excluir conta
+            </button>
+          )}
           <button type="button" className="btn" disabled={busy} onClick={onClose}>
             Voltar
           </button>

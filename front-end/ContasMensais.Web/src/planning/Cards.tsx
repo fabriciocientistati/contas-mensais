@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { CreditCard, Pencil, Plus, RotateCcw } from 'lucide-react'
+import { CreditCard, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { brl, dateLabel, errorMessage, moneyText, moneyToCents, months, type ViewProps } from '../finance'
 import api from '../services/api'
 import { Loading, Modal } from '../ui'
@@ -33,6 +33,7 @@ type Card = {
 type Editor =
   | { type: 'card' }
   | { type: 'edit'; card: Card }
+  | { type: 'delete'; card: Card }
   | { type: 'purchase'; card: Card }
   | { type: 'pay'; card: Card; due: string; total: number }
   | { type: 'refund'; card: Card; item: Item }
@@ -86,6 +87,14 @@ export default function Cards({
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!editor || readOnly || pending) return
+    if (editor.type === 'delete') {
+      void save(
+        '/cartoes/' + editor.card.id + '/excluir',
+        { version: editor.card.version },
+        'Cartão excluído.',
+      )
+      return
+    }
     const data = new FormData(event.currentTarget)
     const read = (name: string) => String(data.get(name) ?? '').trim()
     const cents = moneyToCents(read('amount'))
@@ -152,6 +161,7 @@ export default function Cards({
   const titles = {
     card: 'Novo cartão',
     edit: 'Editar cartão',
+    delete: 'Excluir cartão',
     purchase: 'Nova compra',
     pay: 'Pagar fatura',
     refund: 'Estornar compra',
@@ -430,7 +440,12 @@ export default function Cards({
                   de origem na data informada. Confirme apenas se o dinheiro foi devolvido.
                 </p>
               )}
-              {editor.type !== 'card' && editor.type !== 'edit' && (
+              {editor.type === 'delete' && (
+                <p className="span2 muted">
+                  Só é possível excluir cartões sem compras ou faturas no histórico.
+                </p>
+              )}
+              {(editor.type === 'purchase' || editor.type === 'pay' || editor.type === 'refund') && (
                 <label className="field">
                   {editor.type === 'pay'
                     ? 'Data do pagamento'
@@ -453,6 +468,16 @@ export default function Cards({
               </p>
             )}
             <div className="modal-footer">
+              {editing && (
+                <button
+                  type="button"
+                  className="btn danger"
+                  disabled={pending}
+                  onClick={() => open({ type: 'delete', card: editing })}
+                >
+                  <Trash2 /> Excluir cartão
+                </button>
+              )}
               <button type="button" className="btn" disabled={pending} onClick={() => setEditor(undefined)}>
                 Cancelar
               </button>
@@ -470,16 +495,22 @@ export default function Cards({
                 </button>
               )}
               <button
-                className={'btn ' + (editor.type === 'refund' ? 'danger' : 'primary')}
+                className={
+                  'btn ' + (editor.type === 'refund' || editor.type === 'delete' ? 'danger' : 'primary')
+                }
                 disabled={pending}
               >
                 {pending
-                  ? 'Salvando…'
-                  : editor.type === 'refund'
-                    ? 'Estornar compra'
-                    : editor.type === 'pay'
-                      ? 'Confirmar pagamento'
-                      : 'Salvar'}
+                  ? editor.type === 'delete'
+                    ? 'Excluindo…'
+                    : 'Salvando…'
+                  : editor.type === 'delete'
+                    ? 'Confirmar exclusão'
+                    : editor.type === 'refund'
+                      ? 'Estornar compra'
+                      : editor.type === 'pay'
+                        ? 'Confirmar pagamento'
+                        : 'Salvar'}
               </button>
             </div>
           </form>

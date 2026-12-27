@@ -12,7 +12,8 @@ public static partial class FinanceModule
         string? SeriesKind = null, int? Count = null, DateOnly? EndDate = null, int? Version = null, string? Scope = null,
         bool FromDocument = false,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool RememberCategory = false,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PaymentCodesInput? PaymentCodes = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PaymentCodesInput? PaymentCodes = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DefaultToOther = false);
     private sealed record EntryAction(int Version, Guid RequestId, Guid? WalletId = null, DateOnly? Date = null,
         string? Scope = null);
     private sealed record ThroughInput(DateOnly Through, Guid RequestId);
@@ -52,6 +53,8 @@ public static partial class FinanceModule
             var actor = FinanceAccess.User(ctx);
             var today = Today(ctx);
             if (await ValidateEntry(db, owner, today, data) is { } error) return error;
+            if (data.DefaultToOther && (!data.FromDocument || data.CategoryId.HasValue))
+                return Invalid("Confira a categoria da importação.");
             if (data.FromDocument)
             {
                 var description = data.Description.Trim().ToUpperInvariant();
@@ -63,6 +66,7 @@ public static partial class FinanceModule
                     (count == 1 ? x.InstallmentCount == null : x.Installment == 1 && x.InstallmentCount == count)))
                     return Conflict("Já existe um lançamento com a mesma descrição, valor e vencimento.");
             }
+            var categoryId = data.DefaultToOther ? (await CategoryLearning.Other(db, owner)).Id : data.CategoryId;
             Entry first;
             if (string.IsNullOrEmpty(data.SeriesKind))
             {
@@ -71,7 +75,7 @@ public static partial class FinanceModule
                 first = new Entry
                 {
                     OwnerId = owner, Kind = data.Kind, Description = data.Description.Trim(),
-                    DueDate = data.DueDate, AmountCents = data.AmountCents, CategoryId = data.CategoryId,
+                    DueDate = data.DueDate, AmountCents = data.AmountCents, CategoryId = categoryId,
                     WalletId = data.WalletId, Competence = data.Competence
                 };
                 db.Set<Entry>().Add(first);
@@ -91,7 +95,7 @@ public static partial class FinanceModule
                 {
                     OwnerId = owner, SeriesKind = data.SeriesKind, Description = data.Description.Trim(),
                     Kind = data.Kind, AmountCents = data.AmountCents, WalletId = data.WalletId,
-                    CategoryId = data.CategoryId, Anchor = data.DueDate, AnchorCompetence = data.Competence,
+                    CategoryId = categoryId, Anchor = data.DueDate, AnchorCompetence = data.Competence,
                     Count = split ? data.Count : null, EndDate = data.EndDate
                 };
                 db.Set<EntrySeries>().Add(series);
@@ -100,8 +104,8 @@ public static partial class FinanceModule
             if (data.PaymentCodes is not null) await SetPaymentCodes(db, first, data.PaymentCodes, creating: true);
             // A liquidação opcional pertence apenas à primeira ocorrência.
             if (data.PaidDate is { } date) Settle(db, first, data.WalletId!.Value, date, actor);
-            if (data.FromDocument && data.RememberCategory && data.CategoryId is { } categoryId)
-                await CategoryLearning.Remember(db, owner, first.Description, categoryId);
+            if (data.FromDocument && data.RememberCategory && categoryId is { } rememberedCategory)
+                await CategoryLearning.Remember(db, owner, first.Description, rememberedCategory);
             return Results.Created($"/lancamentos/{first.Id}", first);
         });
 

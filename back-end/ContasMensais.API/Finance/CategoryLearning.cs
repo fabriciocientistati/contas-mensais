@@ -19,6 +19,17 @@ internal sealed class CategoryRule
 internal static class CategoryLearning
 {
     public const string Table = "CategoryRules";
+    public const string OtherName = "Outros";
+
+    public static async Task<Category> Other(AppDbContext db, Guid owner)
+    {
+        var category = await db.Set<Category>().Where(c => c.OwnerId == owner && c.Name.ToLower() == "outros")
+            .OrderBy(c => c.Name == OtherName ? 0 : 1).ThenBy(c => c.Id).FirstOrDefaultAsync();
+        if (category is not null) return category;
+        category = new Category { OwnerId = owner, Name = OtherName, Color = "#667085" };
+        db.Add(category);
+        return category;
+    }
 
     public static void Configure(ModelBuilder model)
     {

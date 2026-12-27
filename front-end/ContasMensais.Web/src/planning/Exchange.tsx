@@ -212,7 +212,7 @@ export default function Exchange({
                   <label className="field">
                     Categoria padrão
                     <select name="category">
-                      <option value="">Sem categoria</option>
+                      <option value="">Outros quando não identificada</option>
                       {summary.categories.map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.name}

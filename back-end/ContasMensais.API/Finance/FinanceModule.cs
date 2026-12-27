@@ -4,8 +4,11 @@ using ContasMensais.API.Authorization;
 using ContasMensais.API.DbContext;
 using Microsoft.EntityFrameworkCore;
 using ContasMensais.API.Notifications;
+using ContasMensais.API.Planning;
 
 namespace ContasMensais.API.Finance;
+
+internal sealed record RemoveRegistration(Guid RequestId, int Version);
 
 public static partial class FinanceModule
 {
@@ -37,6 +40,7 @@ public static partial class FinanceModule
         group.MapPost("/transferencias", Move);
         group.MapPost("/carteiras", (HttpContext ctx, AppDbContext db, WalletInput data) => SaveWallet(ctx, db, null, data));
         group.MapPut("/carteiras/{id:guid}", (HttpContext ctx, AppDbContext db, Guid id, WalletInput data) => SaveWallet(ctx, db, id, data));
+        group.MapPost("/carteiras/{id:guid}/excluir", RemoveWallet);
         group.MapPost("/categorias", (HttpContext ctx, AppDbContext db, CategoryInput data) => SaveCategory(ctx, db, null, data));
         group.MapGet("/categorias/regras", CategoryLearning.List);
         group.MapPut("/categorias/{id:guid}", (HttpContext ctx, AppDbContext db, Guid id, CategoryInput data) => SaveCategory(ctx, db, id, data));
@@ -160,6 +164,24 @@ public static partial class FinanceModule
             item.OpeningCents = data.OpeningCents;
             item.OpeningDate = data.OpeningDate;
             return id is null ? Results.Created($"/carteiras/{item.Id}", item) : Results.Ok(item);
+        });
+
+    private static Task<IResult> RemoveWallet(HttpContext ctx, AppDbContext db, Guid id, RemoveRegistration data) =>
+        Execute(ctx, db, data.RequestId, data, async () =>
+        {
+            var owner = FinanceAccess.Owner(ctx);
+            var wallet = await db.Set<Wallet>().SingleOrDefaultAsync(x => x.OwnerId == owner && x.Id == id);
+            if (wallet is null) return Missing();
+            if (wallet.Version != data.Version) return Conflict();
+            if (await db.Set<Card>().AnyAsync(x => x.OwnerId == owner && x.WalletId == id))
+                return Conflict("Há um cartão usando esta conta. Altere a conta de pagamento do cartão antes de excluir.");
+            if (await db.Set<Entry>().AnyAsync(x => x.OwnerId == owner && (x.WalletId == id || x.PaidWalletId == id)) ||
+                await db.Set<EntrySeries>().AnyAsync(x => x.OwnerId == owner && x.WalletId == id) ||
+                await db.Set<EntryEvent>().AnyAsync(x => x.OwnerId == owner && x.WalletId == id) ||
+                await db.Set<Transfer>().AnyAsync(x => x.OwnerId == owner && (x.FromWalletId == id || x.ToWalletId == id)))
+                return Conflict("Esta conta está vinculada a lançamentos ou transferências e precisa permanecer no histórico.");
+            db.Remove(wallet);
+            return Results.NoContent();
         });
 
     private static Task<IResult> SaveCategory(HttpContext ctx, AppDbContext db, Guid? id, CategoryInput data) =>

@@ -58,6 +58,9 @@ public static partial class PlanningModule
         var categories = await db.Set<Category>().AsNoTracking().Where(x => x.OwnerId == owner).ToListAsync();
         if (request.WalletId != null && !wallets.Any(x => x.Id == request.WalletId) ||
             request.CategoryId != null && !categories.Any(x => x.Id == request.CategoryId)) return Missing();
+        var defaultCategory = categories.Find(x => x.Id == request.CategoryId);
+        var other = categories.Find(x => x.Name == CategoryLearning.OtherName) ??
+            categories.Find(x => x.Name.Equals(CategoryLearning.OtherName, StringComparison.OrdinalIgnoreCase));
 
         var rows = new List<PreviewRow>();
         var candidates = new List<Candidate>();
@@ -79,7 +82,9 @@ public static partial class PlanningModule
                 string Cell(int n) => n < cells.Length ? cells[n].Trim() : "";
                 var kind = Cell(1).ToLowerInvariant();
                 var description = Cell(2);
-                var category = categories.Find(x => Cell(4) == "" ? x.Id == request.CategoryId : x.Name == Cell(4));
+                var category = categories.Find(x => x.Name == Cell(4)) ??
+                    categories.Find(x => x.Name.Equals(Cell(4), StringComparison.OrdinalIgnoreCase)) ??
+                    defaultCategory ?? other;
                 var wallet = wallets.Find(x => Cell(5) == "" ? x.Id == request.WalletId : x.Name == Cell(5));
                 var validDate = TryDate(Cell(0), out var due);
                 var validCents = TryCents(Cell(3), out var cents);
@@ -90,7 +95,6 @@ public static partial class PlanningModule
                 else if (kind is not ("receita" or "despesa")) error = "Tipo deve ser receita ou despesa.";
                 else if (!ValidName(description, 120)) error = "Descrição inválida.";
                 else if (!validCents) error = "Valor deve ser positivo e ter até dois centavos decimais.";
-                else if (Cell(4) != "" && category == null) error = "Categoria desconhecida.";
                 else if (Cell(5) != "" && wallet == null) error = "Conta financeira desconhecida.";
                 else if (Cell(6) != "" && (!validPaid || paid > today || wallet == null || paid < wallet.OpeningDate))
                     error = "Liquidação exige conta aberta e data até hoje.";
@@ -110,7 +114,8 @@ public static partial class PlanningModule
                     WalletId = wallet?.Id, CategoryId = category?.Id
                 };
                 entry.ExternalKey = Fingerprint(entry);
-                candidates.Add(new(line, entry, validPaid ? paid : null, wallet?.Name ?? "", category?.Name ?? ""));
+                candidates.Add(new(line, entry, validPaid ? paid : null, wallet?.Name ?? "",
+                    category?.Name ?? CategoryLearning.OtherName));
             }
             if (count == 0) return Invalid("Não há lançamentos após o cabeçalho.");
         }
@@ -152,8 +157,11 @@ public static partial class PlanningModule
         if (rows.Any(x => x.Status == "erro") || accepted.Count == 0)
             return Invalid("Corrija as linhas com erro e inclua pelo menos um lançamento novo.");
 
+        Guid? fallbackId = accepted.Any(row => !row.Item.CategoryId.HasValue)
+            ? (await CategoryLearning.Other(db, owner)).Id : null;
         foreach (var row in accepted)
         {
+            row.Item.CategoryId ??= fallbackId;
             db.Add(row.Item);
             FinanceModule.Record(db, row.Item, actor, "importação", today);
             if (row.PaidDate.HasValue)

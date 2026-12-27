@@ -10,9 +10,10 @@ public static partial class PlanningModule
 {
     private record NewCardRequest(Guid RequestId, string Name, long LimitCents, int ClosingDay, int DueDay, Guid WalletId);
     private record UpdateCardRequest(Guid RequestId, int Version, long LimitCents, int ClosingDay, int DueDay, Guid WalletId);
-    private record PurchaseRequest(Guid RequestId, string Description, Guid CategoryId, long AmountCents,
+    private record PurchaseRequest(Guid RequestId, string Description, Guid? CategoryId, long AmountCents,
         DateOnly PurchaseDate, int Count, DateOnly? InvoiceDue = null, int FirstInstallment = 1,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool RememberCategory = false);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool RememberCategory = false,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DefaultToOther = false);
     private record InvoiceRequest(Guid RequestId, int Version, DateOnly Date, Guid? WalletId);
     private record PurchaseCategoryRequest(Guid RequestId, Guid EntryId, int Version, Guid CategoryId);
 
@@ -96,6 +97,20 @@ public static partial class PlanningModule
             return Results.Ok(new { card.Id, card.Version });
         });
 
+    private static Task<IResult> RemoveCard(HttpContext ctx, AppDbContext db, Guid id, RemoveRegistration request) =>
+        FinanceModule.Execute(ctx, db, request.RequestId, request, async () =>
+        {
+            var owner = FinanceAccess.Owner(ctx);
+            var card = await db.Set<Card>().SingleOrDefaultAsync(x => x.OwnerId == owner && x.Id == id);
+            if (card is null) return Missing();
+            if (card.Version != request.Version) return Conflict();
+            if (await db.Set<CardPurchase>().AnyAsync(x => x.OwnerId == owner && x.CardId == id) ||
+                await db.Set<Entry>().AnyAsync(x => x.OwnerId == owner && x.CardId == id))
+                return Conflict("Este cartão tem compras ou faturas e precisa permanecer no histórico.");
+            db.Remove(card);
+            return Results.NoContent();
+        });
+
     // O próprio dia do fechamento já pertence ao ciclo seguinte. Calculamos cada mês
     // pela âncora original, de modo que o ajuste de fevereiro não se propaga a março.
     public static DateOnly InvoiceDate(DateOnly purchaseDate, int closingDay, int dueDay, int offset = 0)
@@ -122,7 +137,9 @@ public static partial class PlanningModule
 
             var owner = FinanceAccess.Owner(ctx);
             var card = await db.Set<Card>().SingleOrDefaultAsync(x => x.OwnerId == owner && x.Id == id);
-            if (card == null || !await db.Set<Category>().AnyAsync(x => x.OwnerId == owner && x.Id == request.CategoryId))
+            if (request.DefaultToOther && request.CategoryId.HasValue) return Invalid("Confira a categoria da importação.");
+            if (card == null || !request.DefaultToOther &&
+                !await db.Set<Category>().AnyAsync(x => x.OwnerId == owner && x.Id == request.CategoryId))
                 return Missing();
 
             var active = db.Set<Entry>().Where(x => x.OwnerId == owner && x.CardId == id && !x.Cancelled);
@@ -162,6 +179,7 @@ public static partial class PlanningModule
             if (await active.AnyAsync(x => x.PaidDate != null && x.DueDate >= start && x.DueDate <= end))
                 return Conflict("Uma das faturas já foi paga. Confira a data da compra.");
 
+            var categoryId = request.DefaultToOther ? (await CategoryLearning.Other(db, owner)).Id : request.CategoryId!.Value;
             var purchase = new CardPurchase
             {
                 OwnerId = owner, CardId = id, PurchaseDate = request.PurchaseDate, ActorId = FinanceAccess.User(ctx)
@@ -174,7 +192,7 @@ public static partial class PlanningModule
                 var entry = new Entry
                 {
                     OwnerId = owner, Kind = "despesa", Description = request.Description.Trim(),
-                    CardId = card.Id, PurchaseId = purchase.Id, CategoryId = request.CategoryId, WalletId = card.WalletId,
+                    CardId = card.Id, PurchaseId = purchase.Id, CategoryId = categoryId, WalletId = card.WalletId,
                     DueDate = due, Competence = new DateOnly(due.Year, due.Month, 1),
                     AmountCents = cents, Installment = i + 1, InstallmentCount = request.Count,
                     ContractCents = request.AmountCents
@@ -185,7 +203,7 @@ public static partial class PlanningModule
             // A versão compartilhada protege o limite entre duas compras simultâneas.
             card.Version++;
             if (request.RememberCategory)
-                await CategoryLearning.Remember(db, owner, request.Description.Trim(), request.CategoryId);
+                await CategoryLearning.Remember(db, owner, request.Description.Trim(), categoryId);
             return Results.Ok(new { purchase.Id, FirstDueDate = start, card.Version });
         });
 
