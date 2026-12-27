@@ -22,6 +22,7 @@ import { brl, dateLabel, errorMessage, type Entry, type ViewProps } from '../fin
 import api from '../services/api'
 import { Loading, Modal } from '../ui'
 import { DueRow } from './DueRow'
+import DueAlertSettings from './DueAlertSettings'
 import type { Activity, Inbox, Preferences } from './inbox'
 import './center.css'
 
@@ -209,6 +210,7 @@ export function Center({
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [settings, setSettings] = useState<Preferences>()
+  const [dueSettings, setDueSettings] = useState(false)
   const key = [tab, filter, page].join('-')
   const data = result?.key === key ? result.data : undefined
   const agenda = tab === 'agenda'
@@ -385,6 +387,24 @@ export function Center({
         {agenda ? (
           d && (
             <>
+              <div className="inbox-subhead">
+                <button
+                  type="button"
+                  className={'btn small' + (filter === 'scheduled' ? ' primary' : '')}
+                  aria-pressed={filter === 'scheduled'}
+                  onClick={() => select(filter === 'scheduled' ? 'all' : 'scheduled')}
+                >
+                  <Bell /> Alertas de hoje ({d.scheduled ?? 0})
+                </button>
+                <button
+                  type="button"
+                  className="link"
+                  disabled={disabled}
+                  onClick={() => setDueSettings(true)}
+                >
+                  Configurar prazos
+                </button>
+              </div>
               {household && (
                 <div className="inbox-subhead">
                   <strong>Resumo de vencimentos da casa</strong>
@@ -420,7 +440,11 @@ export function Center({
               </div>
               <div className="inbox-subhead">
                 <strong>
-                  {filter === 'all' ? 'Todas em aberto' : tiles.find((t) => t[0] === filter)?.[1]}
+                  {filter === 'all'
+                    ? 'Todas em aberto'
+                    : filter === 'scheduled'
+                      ? 'Alertas de hoje'
+                      : tiles.find((t) => t[0] === filter)?.[1]}
                   {data ? ' (' + data.total + ')' : ''}
                 </strong>
                 {filter === 'all' ? (
@@ -529,6 +553,16 @@ export function Center({
             select('all')
             setMessage('Preferências atualizadas.')
             refresh()
+          }}
+        />
+      )}
+      {dueSettings && (
+        <DueAlertSettings
+          close={() => setDueSettings(false)}
+          saved={() => {
+            setDueSettings(false)
+            refresh()
+            setMessage('Prazos atualizados.')
           }}
         />
       )}

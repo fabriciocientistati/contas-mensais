@@ -35,6 +35,7 @@ import { Brand } from './components/Brand'
 import Login from './components/Login'
 import { Center } from './notifications/Center'
 import { useInbox, needsAttention } from './notifications/inbox'
+import { disablePushDevice } from './notifications/push-device'
 import Dashboard from './components/Dashboard'
 import ListaContas from './components/ListaContas'
 import FormularioNovaConta from './components/FormularioNovaConta'
@@ -658,6 +659,7 @@ export default function App() {
     setProfile(null)
     signalChange()
     try {
+      await disablePushDevice().catch(() => {})
       await api.post('/auth/logout', {}, { timeout: 4000 })
       setMessage('Sessão encerrada.')
       localStorage.removeItem(lockKey)

@@ -50,5 +50,6 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : Microsoft.En
         PlanningModule.Configure(model);
         MailModel.Configure(model);
         InApp.Configure(model);
+        DueSchedule.Configure(model);
     }
 }

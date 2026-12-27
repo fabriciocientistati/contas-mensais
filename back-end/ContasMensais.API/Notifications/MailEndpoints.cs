@@ -43,6 +43,7 @@ internal static class MailEndpoints
         if (!Own(ctx)) return Results.Ok(new { own = false });
         var me = Current(ctx);
         var item = await db.Set<MailPreference>().AsNoTracking().SingleOrDefaultAsync(p => p.OwnerId == me.Id, ct);
+        var schedule = await db.Set<DueSchedule>().AsNoTracking().SingleOrDefaultAsync(p => p.UserId == me.Id, ct);
         var verified = item?.VerifiedEmail == me.Email;
         var last = await db.Set<MailDelivery>().AsNoTracking().Where(d => d.OwnerId == me.Id)
             .OrderByDescending(d => d.LocalDay)
@@ -57,6 +58,7 @@ internal static class MailEndpoints
                 ? DateTime.SpecifyKind(item!.PendingUntilUtc!.Value, DateTimeKind.Utc) : (DateTime?)null,
             enabled = verified && item!.Enabled,
             hour = item?.Hour ?? 8, daysBefore = item?.DaysBefore ?? 1,
+            scheduledOffsets = schedule?.Selected,
             includeLegacy = me.PodeAcessarLegado && item?.IncludeLegacy == true,
             canIncludeLegacy = me.PodeAcessarLegado, version = item?.Version ?? 0,
             last = last is null ? null : new
@@ -71,10 +73,12 @@ internal static class MailEndpoints
         if (!Own(ctx)) return Results.Forbid();
         var me = Current(ctx);
         var pref = await db.Set<MailPreference>().AsNoTracking().SingleOrDefaultAsync(p => p.OwnerId == me.Id, ct);
+        var schedule = await db.Set<DueSchedule>().AsNoTracking().SingleOrDefaultAsync(p => p.UserId == me.Id, ct);
+        var spaces = schedule == null ? null : await Family.Accessible(db, me.Id).Select(s => s.Id).ToArrayAsync(ct);
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(clock.GetUtcNow().UtcDateTime,
             TimeZoneInfo.FindSystemTimeZoneById(me.TimeZone)));
-        var digest = await DueDigest.Build(db, me.Id, today, today.AddDays(pref?.DaysBefore ?? 1),
-            me.PodeAcessarLegado && pref?.IncludeLegacy == true, ct);
+        var digest = await DueDigest.Build(db, me.Id, today, today.AddDays(schedule == null ? pref?.DaysBefore ?? 1 : 7),
+            me.PodeAcessarLegado && pref?.IncludeLegacy == true, ct, schedule?.Dates(today), spaces);
         return Results.Ok(new { html = digest?.Html });
     }
 

@@ -27,7 +27,7 @@ public static class Schema
         var design = db.GetService<IDesignTimeModel>().Model;
         var model = design.GetRelationalModel();
         string script;
-        if (action is "new" or "upgrade" or "email" or "casa" or "categorias" or "pagamento" or "responsaveis")
+        if (action is "new" or "upgrade" or "email" or "casa" or "categorias" or "pagamento" or "responsaveis" or "avisos")
         {
             bool SelectTable(string name) => action switch
             {
@@ -35,6 +35,7 @@ public static class Schema
                 "categorias" => name == CategoryLearning.Table,
                 "pagamento" => name == EntryPaymentCodes.Table,
                 "responsaveis" => name == EntryResponsibility.Table,
+                "avisos" => name is DueSchedule.Table or PushDevice.Table or PushDelivery.Table,
                 "casa" => provider == "sqlite" || HouseholdTable(name),
                 _ => !Legacy(name)
             };
@@ -114,7 +115,8 @@ public static class Schema
         foreach (var table in tables)
         {
             if (table.Name == "FinancialSpaces") result.Add(PersonalSpaces);
-            if (HouseholdTable(table.Name) || table.Name is EntryPaymentCodes.Table or EntryResponsibility.Table) continue;
+            if (HouseholdTable(table.Name) || table.Name is EntryPaymentCodes.Table or EntryResponsibility.Table
+                or DueSchedule.Table or PushDevice.Table or PushDelivery.Table) continue;
             var columns = string.Join(", ", table.Columns.Select(c => $"\"{c.Name}\""));
             result.Add($"INSERT INTO main.\"{table.Name}\" ({columns}) " +
                 $"SELECT {columns} FROM anterior.\"{table.Name}\";");

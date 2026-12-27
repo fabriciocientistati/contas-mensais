@@ -45,6 +45,16 @@ builder.Services.AddHttpClient<IGmailSender, GmailEmailSender>(client =>
     })
     .RemoveAllLoggers();
 builder.Services.AddScoped<MailDispatcher>();
+if (!testing && PushDevice.Configured(config))
+{
+    builder.Services.AddHttpClient("due-push", client => client.Timeout = TimeSpan.FromSeconds(12))
+        .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false
+        }).RemoveAllLoggers();
+    builder.Services.AddHostedService<WebPushJob>();
+}
 if (!testing && bool.TryParse(config["EmailSettings:Enabled"], out var sendMail) && sendMail)
     builder.Services.AddHostedService<EmailJob>();
 var connection = config.GetConnectionString("DefaultConnection");
@@ -174,6 +184,7 @@ FinanceModule.Map(finance);
 PlanningModule.Map(finance);
 MailEndpoints.Map(finance);
 InApp.Map(finance);
+DueSchedule.Map(app);
 
 app.Run();
 

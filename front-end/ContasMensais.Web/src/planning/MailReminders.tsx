@@ -16,6 +16,7 @@ type Schedule = {
   enabled: boolean
   hour: number
   daysBefore: number
+  scheduledOffsets?: number[] | null
   includeLegacy: boolean
   version: number
 }
@@ -270,7 +271,7 @@ export default function MailReminders({ readOnly }: { readOnly: boolean }) {
     const values = new FormData(event.currentTarget)
     void act('preferencias', {
       enabled: true,
-      daysBefore: Number(values.get('days')),
+      daysBefore: values.has('days') ? Number(values.get('days')) : settings.daysBefore,
       hour: Number(values.get('hour')),
       includeLegacy: settings.canIncludeLegacy && values.has('legacy'),
       version: settings.version,
@@ -368,13 +369,15 @@ export default function MailReminders({ readOnly }: { readOnly: boolean }) {
                     : 'Receba um resumo diário apenas quando houver despesas em aberto. '}
                   {settings.enabled &&
                     settings.verified &&
-                    (settings.daysBefore === 0
-                      ? 'Inclui despesas vencidas e as que vencem hoje.'
-                      : settings.daysBefore === 1
-                        ? 'Inclui despesas vencidas, as de hoje e as de amanhã.'
-                        : 'Inclui despesas vencidas, as de hoje e as dos próximos ' +
-                          settings.daysBefore +
-                          ' dias.')}
+                    (settings.scheduledOffsets
+                      ? 'Segue os prazos configurados em Notificações → Configurar prazos.'
+                      : settings.daysBefore === 0
+                        ? 'Inclui despesas vencidas e as que vencem hoje.'
+                        : settings.daysBefore === 1
+                          ? 'Inclui despesas vencidas, as de hoje e as de amanhã.'
+                          : 'Inclui despesas vencidas, as de hoje e as dos próximos ' +
+                            settings.daysBefore +
+                            ' dias.')}
                   {settings.enabled && settings.includeLegacy && ' Inclui o histórico anterior.'}
                 </p>
               </div>
@@ -468,25 +471,28 @@ export default function MailReminders({ readOnly }: { readOnly: boolean }) {
                 </select>
                 <small>Fuso de {settings.timeZone}</small>
               </label>
-              <label className="field">
-                Dias de antecedência
-                <input
-                  name="days"
-                  type="number"
-                  min={0}
-                  max={30}
-                  defaultValue={settings.daysBefore}
-                  required
-                />
-                <small>De 0 a 30 dias</small>
-              </label>
+              {!settings.scheduledOffsets && (
+                <label className="field">
+                  Dias de antecedência
+                  <input
+                    name="days"
+                    type="number"
+                    min={0}
+                    max={30}
+                    defaultValue={settings.daysBefore}
+                    required
+                  />
+                  <small>De 0 a 30 dias</small>
+                </label>
+              )}
               <p className="muted span2">
-                Inclui despesas em aberto até o prazo escolhido, inclusive as vencidas e as de hoje.
-                Depois da verificação diária, novas despesas entram no próximo resumo.
+                {settings.scheduledOffsets
+                  ? 'O resumo segue os prazos em Notificações → Configurar prazos.'
+                  : 'Inclui despesas em aberto até o prazo escolhido, inclusive as vencidas e as de hoje.'}
               </p>
               <p className="notice span2">
-                O e-mail inclui descrições, datas e valores. Quem tem acesso à caixa de envio do Gmail ou
-                ao seu e-mail pode ler esses dados.
+                O e-mail inclui descrições, datas e valores. Quem tem acesso à caixa de envio do Gmail ou ao
+                seu e-mail pode ler esses dados.
               </p>
               {settings.canIncludeLegacy && (
                 <div className="mail-legacy span2">

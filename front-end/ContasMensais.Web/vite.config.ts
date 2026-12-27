@@ -28,6 +28,7 @@ export default defineConfig({
       registerType: 'prompt',
       includeAssets: ['contas-mensais-icon.svg', 'apple-touch-icon.png'],
       workbox: {
+        importScripts: ['due-push.js'],
         navigateFallbackDenylist: [/^\/api\//, /^\/_local/],
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         globIgnores: ['**/tesseract-core-*', '**/pdf.worker-*', '**/worker.min-*'],

@@ -1,9 +1,12 @@
 using ContasMensais.API.DbContext;
 using ContasMensais.API.Finance;
+using ContasMensais.API.Jobs;
 using ContasMensais.API.Models;
 using ContasMensais.API.Notifications;
 using ContasMensais.API.Services;
+using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -36,6 +39,17 @@ public sealed class MailDispatcherTests
         }
     }
 
+    private sealed class PushOutbox : HttpMessageHandler, IHttpClientFactory
+    {
+        public List<Uri?> Endpoints { get; } = [];
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Endpoints.Add(request.RequestUri);
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.Created));
+        }
+    }
+
     private readonly Clock clock = new();
     private readonly Outbox sender = new();
     private static readonly DateOnly Today = new(2026, 12, 31);
@@ -60,6 +74,71 @@ public sealed class MailDispatcherTests
         await using var scope = api.Services.CreateAsyncScope();
         await new MailDispatcher(scope.ServiceProvider.GetRequiredService<AppDbContext>(), sender, clock,
             scope.ServiceProvider.GetRequiredService<AuthSettings>(), NullLogger<MailDispatcher>.Instance).RunAsync();
+    }
+
+    [Fact]
+    public async Task MarcosConfiguradosEnviamUmResumoPorDiaSomenteComDespesasEmAberto()
+    {
+        await using var api = new ApiPrivadaFactory();
+        await api.InicializarAsync();
+        using var scope = api.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Subscribe(db, Dono);
+        var paid = Expense(Dono, "conta paga ontem", -1);
+        paid.PaidDate = Today;
+        db.AddRange(Expense(Dono, "sete dias", 7), Expense(Dono, "três dias", 3),
+            Expense(Dono, "vence hoje"), Expense(Dono, "venceu ontem", -1),
+            Expense(Dono, "dois dias antes", 2), Expense(Dono, "atraso antigo", -2), paid);
+        await db.SaveChangesAsync();
+        using var owner = await api.EntrarAsync(Dono);
+        var configured = await owner.PutAsJsonAsync("/avisos-vencimento", new { offsets = new[] { 7, 3, 0, -1 }, inApp = true, version = 0 });
+        configured.EnsureSuccessStatusCode();
+        await Run(api);
+        await Run(api);
+        var message = Assert.Single(sender.Messages);
+        foreach (var expected in new[] { "sete dias", "três dias", "vence hoje", "venceu ontem" })
+            Assert.Contains(expected, message.Text);
+        foreach (var skipped in new[] { "dois dias antes", "atraso antigo", "conta paga ontem" })
+            Assert.DoesNotContain(skipped, message.Text);
+    }
+
+    [Fact]
+    public async Task WebPushAgrupaContasPorAparelhoEDiaSemAvisarSobreContaPaga()
+    {
+        await using var api = new ApiPrivadaFactory();
+        await api.InicializarAsync();
+        using var scope = api.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Subscribe(db, Dono);
+        Subscribe(db, Comum);
+        const string first = "https://fcm.googleapis.com/fcm/send/primeiro";
+        const string second = "https://fcm.googleapis.com/fcm/send/segundo";
+        const string other = "https://fcm.googleapis.com/fcm/send/terceiro";
+        db.AddRange(new PushDevice { UserId = Dono, Endpoint = first },
+            new PushDevice { UserId = Dono, Endpoint = second },
+            new PushDevice { UserId = Comum, Endpoint = other });
+        db.AddRange(new DueSchedule { UserId = Dono, Mask = 2 },
+            new DueSchedule { UserId = Comum, Mask = 2 });
+        var paid = Expense(Comum, "quitada", 3);
+        paid.PaidDate = Today;
+        db.AddRange(Expense(Dono, "primeira", 3), Expense(Dono, "segunda", 3),
+            Expense(Comum, "amanhã", 1), paid);
+        await db.SaveChangesAsync();
+        var vapid = WebPush.VapidHelper.GenerateVapidKeys();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["WebPush:Subject"] = "mailto:contato@example.invalid",
+            ["WebPush:PublicKey"] = vapid.PublicKey,
+            ["WebPush:PrivateKey"] = vapid.PrivateKey
+        }).Build();
+        Assert.True(PushDevice.Configured(configuration));
+        using var push = new PushOutbox();
+        var job = new WebPushJob(api.Services.GetRequiredService<IServiceScopeFactory>(),
+            clock, push, configuration, NullLogger<WebPushJob>.Instance);
+        await job.Check(db, default);
+        await job.Check(db, default);
+        Assert.Equal(new[] { first, second }, push.Endpoints.Select(uri => uri!.AbsoluteUri).Order().ToArray());
+        Assert.Equal(2, await db.Set<PushDelivery>().CountAsync());
     }
 
     [Fact]

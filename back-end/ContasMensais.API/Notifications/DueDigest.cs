@@ -14,24 +14,28 @@ internal sealed record DueDigest(string Subject, string Text, string Html)
     private sealed record Item(string Name, DateOnly Due, decimal Amount, bool Archived);
 
     internal static async Task<DueDigest?> Build(AppDbContext db, Guid ownerId, DateOnly today, DateOnly through,
-        bool includeLegacy, CancellationToken ct)
+        bool includeLegacy, CancellationToken ct, DateOnly[]? dates = null, Guid[]? spaces = null)
     {
+        if (dates is { Length: 0 }) return null;
+        var owners = spaces ?? [ownerId];
         // O mês civil não limita o aviso. Uma pendência em janeiro pode vencer amanhã em dezembro.
-        var rows = await db.Set<Entry>().AsNoTracking()
-            .Where(e => e.OwnerId == ownerId && e.Kind == "despesa" && e.PaidDate == null &&
-                !e.Cancelled && e.DueDate <= through)
+        var query = db.Set<Entry>().AsNoTracking()
+            .Where(e => owners.Contains(e.OwnerId) && e.Kind == "despesa" && e.PaidDate == null &&
+                !e.Cancelled && e.DueDate <= through);
+        if (dates != null) query = query.Where(e => dates.Contains(e.DueDate));
+        var rows = await query
             .OrderBy(e => e.DueDate < today).ThenBy(e => e.DueDate < today ? through : e.DueDate)
             .ThenByDescending(e => e.DueDate).ThenBy(e => e.Id).Take(MaxRows + 1)
             .Select(e => new { e.Description, e.DueDate, e.AmountCents }).ToListAsync(ct);
         var items = rows.Select(r => new Item(r.Description, r.DueDate, r.AmountCents / 100m, false)).ToList();
-        if (includeLegacy) items.AddRange(await LegacyItems(db, today, through, ct));
+        if (includeLegacy) items.AddRange(await LegacyItems(db, today, through, ct, dates));
         if (items.Count == 0) return null;
 
         var sorted = items.OrderBy(x => x.Due < today)
             .ThenBy(x => x.Due < today ? -x.Due.DayNumber : x.Due.DayNumber).Take(MaxRows);
         var text = new StringBuilder();
         var html = new StringBuilder();
-        var heading = $"Despesas em aberto até {through:dd/MM/yyyy}";
+        var heading = dates == null ? $"Despesas em aberto até {through:dd/MM/yyyy}" : "Lembretes de vencimento de hoje";
         text.AppendLine("Contas Mensais").AppendLine(heading).AppendLine();
         html.Append($$"""
             <!doctype html><html lang="pt-BR"><head>
@@ -77,7 +81,7 @@ internal sealed record DueDigest(string Subject, string Text, string Html)
     // A tabela antiga não tem OwnerId. Só o titular explicitamente mapeado pode optar por incluí-la.
     // Formatos históricos aceitos: data civil/texto ISO, boolean/integer e valor numérico/texto.
     private static async Task<List<Item>> LegacyItems(AppDbContext db, DateOnly today, DateOnly through,
-        CancellationToken ct)
+        CancellationToken ct, DateOnly[]? dates)
     {
         var sqlite = db.Database.IsSqlite();
         var date = sqlite ? "date(\"DataVencimento\")" : "CAST(\"DataVencimento\" AS date)";
@@ -85,15 +89,17 @@ internal sealed record DueDigest(string Subject, string Text, string Html)
         try
         {
             await using var command = db.Database.GetDbConnection().CreateCommand();
+            var selected = dates?.Select((value, index) => (Key: $"@selected{index}", Value: value)).ToArray() ?? [];
+            var filter = selected.Length == 0 ? "" : $"AND {date} IN ({string.Join(", ", selected.Select(x => x.Key))})";
             command.CommandText = $"""
                 SELECT "Nome", {date} AS due, "ValorParcela" FROM "Contas"
-                WHERE lower(CAST("Paga" AS text)) IN ('0','false') AND {date} <= @through
+                WHERE lower(CAST("Paga" AS text)) IN ('0','false') AND {date} <= @through {filter}
                 ORDER BY CASE WHEN {date} < @today THEN 1 ELSE 0 END,
                     CASE WHEN {date} < @today THEN @through ELSE {date} END,
                     {date} DESC, "Id"
                 LIMIT 31
                 """;
-            foreach (var (key, value) in new[] { ("today", today), ("through", through) })
+            foreach (var (key, value) in new[] { ("today", today), ("through", through) }.Concat(selected))
             {
                 var p = command.CreateParameter();
                 p.ParameterName = key;

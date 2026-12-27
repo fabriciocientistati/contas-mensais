@@ -28,7 +28,7 @@ internal static partial class InApp
     {
         var valid = tab switch
         {
-            "agenda" => filter is "all" or "overdue" or "today" or "soon" or "upcoming",
+            "agenda" => filter is "all" or "overdue" or "today" or "soon" or "upcoming" or "scheduled",
             "activity" => filter is "all" or "unread" or "paid" or "created" or "changes",
             _ => false
         };
@@ -53,6 +53,11 @@ internal static partial class InApp
         var end = today.AddDays(pref.DaysBefore);
         var expenses = db.Set<Entry>().AsNoTracking().Where(e =>
             e.OwnerId == owner && e.Kind == "despesa" && !e.Cancelled && e.PaidDate == null);
+        var schedule = await db.Set<DueSchedule>().AsNoTracking().SingleOrDefaultAsync(x => x.UserId == user, ct)
+            ?? new DueSchedule { Version = 0 };
+        var scheduledDates = schedule.InApp ? schedule.Dates(today) : [];
+        var scheduled = scheduledDates.Length == 0 ? 0
+            : await expenses.CountAsync(e => scheduledDates.Contains(e.DueDate), ct);
         var totals = await expenses.Where(e => e.DueDate <= end).GroupBy(_ => 1).Select(g => new
         {
             Overdue = g.Count(e => e.DueDate < today),
@@ -82,9 +87,9 @@ internal static partial class InApp
                     reads.Any(r => r.ActivityId == a.Id)
             });
         var unread = await feed.CountAsync(a => !a.Read, ct);
-        var stamp = $"{today.DayNumber}.{commits}.{pref.Version}.{unread}";
+        var stamp = $"{today.DayNumber}.{commits}.{pref.Version}.{unread}.{schedule.Version}.{scheduled}";
         if (tab == "summary")
-            return Results.Ok(new { today, unread, overdue, dueToday, upcoming, stamp, preferences });
+            return Results.Ok(new { today, unread, overdue, dueToday, upcoming, scheduled, stamp, preferences });
 
         var offset = (page - 1) * pageSize;
         int total;
@@ -98,6 +103,7 @@ internal static partial class InApp
                 "today" => expenses.Where(e => e.DueDate == today),
                 "soon" => expenses.Where(e => e.DueDate > today && e.DueDate <= end),
                 "upcoming" => expenses.Where(e => e.DueDate > today),
+                "scheduled" => expenses.Where(e => scheduledDates.Contains(e.DueDate)),
                 _ => expenses
             };
             total = await query.CountAsync(ct);
@@ -128,7 +134,7 @@ internal static partial class InApp
 
         return Results.Ok(new
         {
-            today, asOf, unread, overdue, dueToday, upcoming,
+            today, asOf, unread, overdue, dueToday, upcoming, scheduled,
             overdueCents = totals?.OverdueCents ?? 0L, dueTodayCents = totals?.DueTodayCents ?? 0L,
             upcomingCents = totals?.UpcomingCents ?? 0L, total, agenda, activities, preferences, stamp
         });

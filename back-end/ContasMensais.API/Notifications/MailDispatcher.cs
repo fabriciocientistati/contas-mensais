@@ -112,9 +112,15 @@ public sealed class MailDispatcher(AppDbContext db, IGmailSender sender, TimePro
         if (await Destinations.SingleOrDefaultAsync(p => p.OwnerId == target.OwnerId, ct) != target)
             return;
         DueDigest? message;
+        DueSchedule? schedule;
         try
         {
-            message = await DueDigest.Build(db, target.OwnerId, day, day.AddDays(target.Days), includeLegacy, ct);
+            schedule = await db.Set<DueSchedule>().AsNoTracking()
+                .SingleOrDefaultAsync(p => p.UserId == target.OwnerId, ct);
+            var spaces = schedule == null ? null : await Family.Accessible(db, target.OwnerId)
+                .Select(s => s.Id).ToArrayAsync(ct);
+            message = await DueDigest.Build(db, target.OwnerId, day,
+                day.AddDays(schedule == null ? target.Days : 7), includeLegacy, ct, schedule?.Dates(day), spaces);
         }
         catch (Exception ex) when (ex is FormatException or InvalidCastException or OverflowException
             or System.Data.Common.DbException)
@@ -133,8 +139,10 @@ public sealed class MailDispatcher(AppDbContext db, IGmailSender sender, TimePro
 
         if (message == null)
         {
-            await eligible.ExecuteUpdateAsync(u => u.SetProperty(m => m.Status, "skipped")
-                .SetProperty(m => m.Code, "no_items").SetProperty(m => m.UpdatedAtUtc, now), ct);
+            var nextPoll = now.AddMinutes(15);
+            await eligible.ExecuteUpdateAsync(u => u.SetProperty(m => m.Status, schedule == null ? "skipped" : "pending")
+                .SetProperty(m => m.Code, "no_items").SetProperty(m => m.UpdatedAtUtc, now)
+                .SetProperty(m => m.NextAttemptUtc, nextPoll), ct);
             return;
         }
 

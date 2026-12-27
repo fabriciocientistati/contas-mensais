@@ -29,6 +29,7 @@ export type Digest = {
   overdue: number
   dueToday: number
   upcoming: number
+  scheduled?: number
   stamp: string
   preferences: Preferences
 }
@@ -50,7 +51,7 @@ export function dueBadge(due: string, today: string) {
   }
 }
 export function needsAttention(digest?: Digest) {
-  return !!(digest && (digest.overdue || digest.dueToday || digest.upcoming || digest.unread))
+  return !!(digest && (digest.overdue || digest.dueToday || digest.upcoming || digest.unread || digest.scheduled))
 }
 export function useInbox(
   spaces: Space[],
