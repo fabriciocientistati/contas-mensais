@@ -160,6 +160,12 @@ public static partial class FinanceModule
             .HasPrincipalKey(w => new { w.OwnerId, w.Id }).OnDelete(DeleteBehavior.Restrict);
 
         var paymentCodes = model.Entity<EntryPaymentCodes>();
+        var responsibilities = model.Entity<EntryResponsibility>();
+        responsibilities.ToTable(EntryResponsibility.Table);
+        responsibilities.HasKey(x => new { x.OwnerId, x.EntryId });
+        responsibilities.HasOne<Entry>().WithOne()
+            .HasForeignKey<EntryResponsibility>(x => new { x.OwnerId, x.EntryId })
+            .HasPrincipalKey<Entry>(e => new { e.OwnerId, e.Id }).OnDelete(DeleteBehavior.Cascade);
         paymentCodes.ToTable(EntryPaymentCodes.Table);
         paymentCodes.HasKey(c => new { c.OwnerId, c.EntryId });
         paymentCodes.HasOne<Entry>().WithOne().HasForeignKey<EntryPaymentCodes>(c => new { c.OwnerId, c.EntryId })

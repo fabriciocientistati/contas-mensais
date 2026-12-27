@@ -385,6 +385,20 @@ export function Center({
         {agenda ? (
           d && (
             <>
+              {household && (
+                <div className="inbox-subhead">
+                  <strong>Resumo de vencimentos da casa</strong>
+                  <button
+                    className="link"
+                    onClick={() => {
+                      setTab('activity')
+                      select('paid')
+                    }}
+                  >
+                    Ver pagamentos registrados
+                  </button>
+                </div>
+              )}
               <div className="agenda-tiles" role="group" aria-label="Filtrar por vencimento">
                 {tiles.map(
                   ([id, label, count, cents]) =>

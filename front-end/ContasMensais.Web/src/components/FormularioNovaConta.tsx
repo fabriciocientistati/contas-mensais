@@ -47,12 +47,16 @@ type Series = {
   lastDueDate: string
 }
 type PaymentCodes = { boleto: string | null; pix: string | null }
+type Person = { id: string; name: string }
+type Responsibility = { userId: string | null; name: string | null; unavailable: boolean }
 type Props = ViewProps & {
   entry?: Entry
   quick?: boolean
   onClose: () => void
   cards: () => void
   newWallet: () => void
+  household?: boolean
+  timeZone?: string
 }
 export default function FormularioNovaConta({
   entry: e,
@@ -65,11 +69,17 @@ export default function FormularioNovaConta({
   month,
   readOnly,
   refresh,
+  household,
+  timeZone,
 }: Props) {
   const [mode, setMode] = useState<Mode>(e ? (quick ? 'pagar' : 'view') : 'new')
   const [kind, setKind] = useState<Nature>(e?.kind ?? 'despesa')
   const [series, setSeries] = useState<Series>()
   const [history, setHistory] = useState<History[]>()
+  const [people, setPeople] = useState<Person[]>()
+  const [responsibility, setResponsibility] = useState<Responsibility>()
+  const [assignee, setAssignee] = useState<string>()
+  const [peopleError, setPeopleError] = useState(false)
   const [paymentCodes, setPaymentCodes] = useState<PaymentCodes>()
   const [codesError, setCodesError] = useState(false)
   const [manualCode, setManualCode] = useState<'boleto' | 'pix'>()
@@ -88,6 +98,25 @@ export default function FormularioNovaConta({
   const [conflict, setConflict] = useState(false)
   const period = ym(year, month)
   const [selectedDue, setDue] = useState<string>()
+  useEffect(() => {
+    if (!household) return
+    const controller = new AbortController()
+    const config = { signal: controller.signal }
+    Promise.all([
+      api.get<Person[]>('/financeiro/responsaveis', config),
+      e ? api.get<Responsibility>('/lancamentos/' + e.id + '/responsavel', config) : undefined,
+    ])
+      .then(([members, current]) => {
+        if (!controller.signal.aborted) {
+          setPeople(members.data)
+          setResponsibility(current?.data)
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setPeopleError(true)
+      })
+    return () => controller.abort()
+  }, [household, e])
   useEffect(() => {
     if (!e) return
     let active = true
@@ -122,6 +151,19 @@ export default function FormularioNovaConta({
     return () => controller.abort()
   }, [e])
   const income = kind === 'receita'
+  const registeredBy = history?.find((item) => item.action === 'criação' || item.action === 'importação')
+  const paidBy =
+    e?.paidDate &&
+    history?.filter((item) => item.action === 'pagamento' || item.action === 'recebimento').slice(-1)[0]
+  function authorAndTime(item: History) {
+    return (
+      (item.actorName ?? 'Pessoa não identificada') +
+      ' · ' +
+      new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone }).format(
+        new Date(item.recordedAt),
+      )
+    )
+  }
   const form = mode === 'new' || mode === 'edit'
   const pay = mode === 'pagar'
   const cancel = mode === 'cancelar'
@@ -216,6 +258,9 @@ export default function FormularioNovaConta({
           count: split ? count : null,
           endDate: data.get('end') || null,
           ...(codes ? { paymentCodes: codes } : {}),
+          ...(household && !income && assignee !== undefined
+            ? { responsibility: { userId: assignee || null } }
+            : {}),
         }
         if (e) await api.put('/lancamentos/' + e.id, input)
         else await api.post('/lancamentos', input)
@@ -360,6 +405,35 @@ export default function FormularioNovaConta({
             <dd>{s.categories.find((c) => c.id === e.categoryId)?.name ?? 'Sem categoria'}</dd>
             <dt>Conta financeira</dt>
             <dd>{s.wallets.find((w) => w.id === (e.paidWalletId ?? e.walletId))?.name ?? 'Não definida'}</dd>
+            {household && (
+              <>
+                {!income && !e.cardId && (
+                  <>
+                    <dt>Responsável</dt>
+                    <dd>
+                      {peopleError
+                        ? 'Indisponível'
+                        : !responsibility
+                          ? 'Carregando…'
+                          : (responsibility.name ??
+                            (responsibility.unavailable ? 'Pessoa sem acesso ao espaço' : 'Sem responsável'))}
+                    </dd>
+                  </>
+                )}
+                {registeredBy && (
+                  <>
+                    <dt>Registrada por</dt>
+                    <dd>{authorAndTime(registeredBy)}</dd>
+                  </>
+                )}
+                {paidBy && (
+                  <>
+                    <dt>{income ? 'Recebimento registrado por' : 'Pagamento registrado por'}</dt>
+                    <dd>{authorAndTime(paidBy)}</dd>
+                  </>
+                )}
+              </>
+            )}
             {e.paidDate && (
               <>
                 <dt>{income ? 'Recebida em' : 'Paga em'}</dt>
@@ -547,6 +621,31 @@ export default function FormularioNovaConta({
                   </select>
                 </label>
                 {wallet}
+                {household &&
+                  !income &&
+                  (peopleError ? (
+                    <p className="muted span2">Não foi possível carregar os responsáveis.</p>
+                  ) : (
+                    <label className="field">
+                      Responsável
+                      <select
+                        value={assignee ?? responsibility?.userId ?? ''}
+                        disabled={!people || busy}
+                        onChange={(event) => setAssignee(event.target.value)}
+                      >
+                        <option value="">
+                          {responsibility?.unavailable && assignee === undefined
+                            ? 'Pessoa sem acesso ao espaço'
+                            : 'Sem responsável'}
+                        </option>
+                        {people?.map((person) => (
+                          <option key={person.id} value={person.id}>
+                            {person.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ))}
                 {!income && (!e || paymentCodes) && (
                   <details className="span2" open={!!(paymentCodes?.boleto || paymentCodes?.pix)}>
                     <summary>

@@ -31,6 +31,8 @@ public static partial class FinanceModule
         group.MapGet("/lancamentos/{id:guid}/codigos-pagamento", GetPaymentCodes);
         group.MapGet("/lancamentos/{id:guid}/serie", SeriesPreview);
         group.MapGet("/lancamentos/{id:guid}/historico", History);
+        group.MapGet("/financeiro/responsaveis", ResponsibilityPeople);
+        group.MapGet("/lancamentos/{id:guid}/responsavel", GetResponsibility);
         group.MapPost("/lancamentos", CreateEntry);
         group.MapPut("/lancamentos/{id:guid}", EditEntry);
         group.MapPost("/lancamentos/{id:guid}/pagar", Pay);

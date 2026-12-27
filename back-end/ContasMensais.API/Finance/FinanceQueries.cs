@@ -104,7 +104,8 @@ public static partial class FinanceModule
             .Where(e => e.OwnerId == owner && e.EntryId == id).OrderBy(e => e.Version)
             .Select(e => new {
                 e.Id, e.EntryId, e.OwnerId, e.ActorId, e.Action, e.Kind, e.Description,
-                e.AmountCents, e.DueDate, e.Date, e.WalletId, e.DeltaCents, e.Version, e.RecordedAt,
+                e.AmountCents, e.DueDate, e.Date, e.WalletId, e.DeltaCents, e.Version,
+                RecordedAt = DateTime.SpecifyKind(e.RecordedAt, DateTimeKind.Utc),
                 ActorName = db.Usuarios.Where(u => u.Id == e.ActorId).Select(u => u.Nome).FirstOrDefault()
             }).ToListAsync());
     }

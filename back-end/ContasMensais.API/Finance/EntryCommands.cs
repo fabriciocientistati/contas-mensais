@@ -13,7 +13,8 @@ public static partial class FinanceModule
         bool FromDocument = false,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool RememberCategory = false,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PaymentCodesInput? PaymentCodes = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DefaultToOther = false);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DefaultToOther = false,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ResponsibilityInput? Responsibility = null);
     private sealed record EntryAction(int Version, Guid RequestId, Guid? WalletId = null, DateOnly? Date = null,
         string? Scope = null);
     private sealed record ThroughInput(DateOnly Through, Guid RequestId);
@@ -33,6 +34,9 @@ public static partial class FinanceModule
             return Invalid("Confira a linha digitável e o código Pix. Esses códigos pertencem a despesas.");
         if (data.CategoryId != null && !await db.Set<Category>()
             .AnyAsync(c => c.OwnerId == owner && c.Id == data.CategoryId)) return Missing();
+        if (data.Responsibility?.UserId is { } assignee && (data.Kind != "despesa" ||
+            !await HousePeople(db, owner).AnyAsync(u => u.Id == assignee)))
+            return Invalid("Escolha uma pessoa com acesso ao espaço da casa.");
         if (data.PaidDate is not null && (data.WalletId is null || data.PaidDate > today))
             return Invalid("Informe uma conta financeira e uma data de liquidação até hoje.");
         if (data.WalletId != null)
@@ -80,6 +84,8 @@ public static partial class FinanceModule
                 };
                 db.Set<Entry>().Add(first);
                 Record(db, first, actor, "criação", today);
+                if (data.Responsibility?.UserId is { } assignee)
+                    db.Add(new EntryResponsibility { OwnerId = owner, EntryId = first.Id, UserId = assignee });
             }
             else
             {
@@ -99,7 +105,7 @@ public static partial class FinanceModule
                     Count = split ? data.Count : null, EndDate = data.EndDate
                 };
                 db.Set<EntrySeries>().Add(series);
-                first = Generate(db, series, through, actor, today).First!;
+                first = Generate(db, series, through, actor, today, data.Responsibility?.UserId).First!;
             }
             if (data.PaymentCodes is not null) await SetPaymentCodes(db, first, data.PaymentCodes, creating: true);
             // A liquidação opcional pertence apenas à primeira ocorrência.
@@ -110,7 +116,7 @@ public static partial class FinanceModule
         });
 
     private static (Entry? First, int Generated) Generate(AppDbContext db, EntrySeries series,
-        DateOnly through, Guid actor, DateOnly today)
+        DateOnly through, Guid actor, DateOnly today, Guid? assignee = null)
     {
         var start = series.NextNumber;
         Entry? first = null;
@@ -140,6 +146,8 @@ public static partial class FinanceModule
                 ContractCents = series.Count.HasValue ? series.AmountCents : null
             };
             db.Set<Entry>().Add(entry);
+            if (assignee.HasValue)
+                db.Add(new EntryResponsibility { OwnerId = series.OwnerId, EntryId = entry.Id, UserId = assignee.Value });
             Record(db, entry, actor, "criação", today);
             first ??= entry;
             series.NextNumber++;
@@ -247,6 +255,8 @@ public static partial class FinanceModule
             }
             if (data.PaymentCodes is not null || data.Kind == "receita" && changeKind)
                 await SetPaymentCodes(db, item, data.PaymentCodes);
+            if (data.Responsibility is not null || data.Kind == "receita" && changeKind)
+                await SetResponsibilities(db, owner, targets, data.Responsibility ?? new ResponsibilityInput(null));
             return Results.Ok(item);
         });
 

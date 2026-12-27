@@ -399,7 +399,9 @@ function Workspace({ profile, setProfile, end, logout, offline }: WorkspaceProps
               )}
               {page === 2 && <Planning key={period} {...props} />}
               {page === 3 && <Accounts {...props} />}
-              {page === 4 && <Cards key={period} {...props} targetCard={targetCard} viewInvoice={viewInvoice} />}
+              {page === 4 && (
+                <Cards key={period} {...props} targetCard={targetCard} viewInvoice={viewInvoice} />
+              )}
             </div>
           )}
         </div>
@@ -546,6 +548,8 @@ function Workspace({ profile, setProfile, end, logout, offline }: WorkspaceProps
         <FormularioNovaConta
           {...props}
           {...dialog}
+          household={!!space?.isHousehold}
+          timeZone={profile.timeZone}
           onClose={close}
           cards={() => {
             const due = dialog.entry?.dueDate
