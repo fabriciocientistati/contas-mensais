@@ -189,6 +189,7 @@ export default function Cards({
     refund: 'Estornar compra',
   }
   const title = editor ? titles[editor.type] : ''
+  const selectedMonth = months[month - 1].toLowerCase()
   const editing = editor?.type === 'edit' ? editor.card : undefined
   const openItems = editing?.items.filter((item) => !item.reversedDate && !item.paidDate) ?? []
   const day = Number(editedDueDay)
@@ -294,9 +295,7 @@ export default function Cards({
                   <div className="p-card-metrics">
                     <div className="p-bill">
                       <span>
-                        {summary.today.slice(0, 7) === `${year}-${String(month).padStart(2, '0')}`
-                          ? 'Fatura atual'
-                          : 'Fatura do mês selecionado'}
+                        Fatura de {selectedMonth} de {year}
                       </span>
                       <strong>{brl(invoiceTotal)}</strong>
                       <small className="muted">
@@ -307,6 +306,11 @@ export default function Cards({
                     </div>
                     <div className="p-bill">
                       <span>Próxima fatura em aberto</span>
+                      {nextDue && (
+                        <small className="muted">
+                          {months[Number(nextDue.slice(5, 7)) - 1]} de {nextDue.slice(0, 4)}
+                        </small>
+                      )}
                       <strong>{nextDue ? brl(outlook.nextCents) : '—'}</strong>
                       {nextDue ? (
                         <button
@@ -321,13 +325,19 @@ export default function Cards({
                       )}
                     </div>
                     <div className="p-bill">
-                      <span>Parcelas futuras</span>
+                      <span>
+                        Parcelas após {selectedMonth} de {year}
+                      </span>
                       <strong>{brl(outlook?.installmentCents ?? 0)}</strong>
                       <small className="muted">
                         {outlook?.installmentCount ?? 0}{' '}
-                        {outlook?.installmentCount === 1 ? 'parcela em aberto' : 'parcelas em aberto'} após
-                        este mês
+                        {outlook?.installmentCount === 1 ? 'parcela em aberto' : 'parcelas em aberto'}
                       </small>
+                      {!!outlook?.installmentCount && (
+                        <small className="muted">
+                          Se a próxima fatura tiver parcelas, elas já estão neste total.
+                        </small>
+                      )}
                     </div>
                   </div>
                 </div>
