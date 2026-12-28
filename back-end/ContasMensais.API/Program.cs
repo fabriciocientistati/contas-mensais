@@ -164,6 +164,7 @@ app.MapGet("/health", async (AppDbContext db, CancellationToken cancel) =>
         _ = await db.FinancialSpaces.AsNoTracking().AnyAsync(cancel);
         _ = await db.Set<CategoryRule>().AsNoTracking().AnyAsync(cancel);
         _ = await db.Set<EntryPaymentCodes>().AsNoTracking().AnyAsync(cancel);
+        _ = await db.Set<EntryReceipt>().AsNoTracking().AnyAsync(cancel);
         await InApp.CheckAsync(db, cancel);
         // A tela de preferências também consulta essas tabelas quando a integração está desligada.
         _ = await db.Set<MailPreference>().AsNoTracking().AnyAsync(cancel);

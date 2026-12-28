@@ -40,6 +40,8 @@ public static partial class FinanceModule
         group.MapPost("/lancamentos/{id:guid}/estornar", Undo);
         group.MapPost("/lancamentos/{id:guid}/cancelar", Cancel);
         group.MapPost("/recorrencias/gerar", Extend);
+        group.MapGet("/financeiro/assinaturas", ListRecurringCharges);
+        MapReceipts(group);
         group.MapGet("/transferencias", ListTransfers);
         group.MapPost("/transferencias", Move);
         group.MapPost("/carteiras", (HttpContext ctx, AppDbContext db, WalletInput data) => SaveWallet(ctx, db, null, data));

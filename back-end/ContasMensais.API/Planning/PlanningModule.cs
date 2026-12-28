@@ -11,6 +11,7 @@ public static partial class PlanningModule
     {
         group.MapGet("/orcamentos", Budgets);
         group.MapPut("/orcamentos", SaveBudget);
+        group.MapPost("/orcamentos/copiar", CopyBudgets);
         group.MapGet("/metas", Goals);
         group.MapPost("/metas", CreateGoal);
         group.MapPut("/metas/{id:guid}", UpdateGoal);
@@ -31,6 +32,8 @@ public static partial class PlanningModule
         group.MapGet("/lancamentos/exportar/{format}", Export);
         group.MapPost("/importacao/previa", Preview);
         group.MapPost("/importacao/confirmar", Confirm);
+        group.MapPost("/importacao/extrato/previa", PreviewStatement);
+        group.MapPost("/importacao/extrato/confirmar", ConfirmStatement);
     }
 
     private const long MaximumCents = 9_999_999_999L;
@@ -44,6 +47,7 @@ public static partial class PlanningModule
         Results.Problem(detail: detail, statusCode: 409);
 
     private record BudgetRequest(Guid RequestId, int Year, int Month, Guid CategoryId, long LimitCents, int Version);
+    private record CopyBudgetsRequest(Guid RequestId, int Year, int Month, Guid[]? CategoryIds);
     private record GoalRequest(Guid RequestId, string Name, string Kind, long TargetCents, long CurrentCents,
         DateOnly? DueDate, int Version = 0);
     private record ReminderRequest(Guid RequestId, bool Enabled, int DaysBefore, int Version);
@@ -88,6 +92,28 @@ public static partial class PlanningModule
             else current.Version++;
             current.LimitCents = request.LimitCents;
             return Results.Ok(new { current.Id, current.Version });
+        });
+
+    /// <summary>Copia os limites escolhidos do mês anterior. Limites já definidos no destino são mantidos.</summary>
+    private static Task<IResult> CopyBudgets(HttpContext ctx, AppDbContext db, CopyBudgetsRequest request) =>
+        FinanceModule.Execute(ctx, db, request.RequestId, request, async () =>
+        {
+            if (!ValidMonth(request.Year, request.Month) || request.CategoryIds is not { Length: > 0 and <= 500 })
+                return Invalid("Informe o mês e ao menos uma categoria.");
+            var owner = FinanceAccess.Owner(ctx);
+            var month = new DateOnly(request.Year, request.Month, 1);
+            var previous = month.AddMonths(-1);
+            var limits = await db.Set<Budget>().AsNoTracking().Where(x => x.OwnerId == owner &&
+                (x.Month == month || x.Month == previous) && request.CategoryIds.Contains(x.CategoryId)).ToListAsync();
+            var defined = limits.Where(x => x.Month == month).Select(x => x.CategoryId).ToHashSet();
+            var copies = limits.Where(x => x.Month == previous && !defined.Contains(x.CategoryId))
+                .Select(x => new Budget
+                {
+                    OwnerId = owner, CategoryId = x.CategoryId, Month = month, LimitCents = x.LimitCents
+                }).ToList();
+            if (copies.Count == 0) return Conflict("Não há limites novos para copiar. Recarregue a tela.");
+            db.AddRange(copies);
+            return Results.Ok(new { Copied = copies.Count });
         });
 
     private static async Task<IResult> Goals(HttpContext ctx, AppDbContext db)

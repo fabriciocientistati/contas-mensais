@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Pencil, Plus, Target, WalletCards } from 'lucide-react'
+import { Copy, Pencil, Plus, Target, WalletCards } from 'lucide-react'
 import {
   brl,
   dateLabel,
@@ -12,6 +12,8 @@ import {
 } from '../finance'
 import api from '../services/api'
 import { Loading, Modal } from '../ui'
+import CopyBudgets from './CopyBudgets'
+import { RecurringPanel } from './RecurringCharges'
 import { useSubmission } from './useSubmission'
 import './planning.css'
 
@@ -24,7 +26,7 @@ type Goal = {
   version: number
   dueDate: string | null
 }
-type Plan = { budgets: Budget[]; goals: Goal[] }
+type Plan = { budgets: Budget[]; previous: Budget[]; goals: Goal[] }
 type Editor = { type: 'budget'; budget?: Budget } | { type: 'goal'; goal?: Goal }
 
 function Progress({
@@ -76,6 +78,7 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
   const [loadError, setLoadError] = useState('')
   const [revision, setRevision] = useState(0)
   const [editor, setEditor] = useState<Editor>()
+  const [copying, setCopying] = useState(false)
   const { pending, error, setError, save } = useSubmission(() => {
     setEditor(undefined)
     setRevision((n) => n + 1)
@@ -89,9 +92,17 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
     Promise.all([
       api.get<Budget[]>('/orcamentos', { ...options, params: { ano: year, mes: month } }),
       api.get<Goal[]>('/metas', options),
+      // Serve só para oferecer a cópia. Uma falha aqui não impede abrir o planejamento.
+      api
+        .get<Budget[]>('/orcamentos', {
+          ...options,
+          params: month === 1 ? { ano: year - 1, mes: 12 } : { ano: year, mes: month - 1 },
+        })
+        .then((response) => response.data)
+        .catch((): Budget[] => []),
     ])
-      .then(([budgets, goals]) => {
-        if (!controller.signal.aborted) setPlan({ budgets: budgets.data, goals: goals.data })
+      .then(([budgets, goals, previous]) => {
+        if (!controller.signal.aborted) setPlan({ budgets: budgets.data, goals: goals.data, previous })
       })
       .catch((reason) => {
         if (!controller.signal.aborted) setLoadError(errorMessage(reason))
@@ -155,7 +166,8 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
       </div>
     )
   if (!plan) return <Loading />
-  const { budgets, goals } = plan
+  const { budgets, goals, previous } = plan
+  const copyable = previous.filter((p) => !budgets.some((b) => b.categoryId === p.categoryId))
   const categories = summary.categories.filter((c) => !budgets.some((b) => b.categoryId === c.id))
   const budget = editor?.type === 'budget' ? editor.budget : undefined
   const goal = editor?.type === 'goal' ? editor.goal : undefined
@@ -223,6 +235,12 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
               </article>
             )
           })}
+          {!readOnly && copyable.length > 0 && (
+            <button className="btn small p-copy-open" onClick={() => setCopying(true)}>
+              <Copy />
+              Copiar limites do mês anterior
+            </button>
+          )}
         </div>
       </section>
       <section className="panel">
@@ -271,6 +289,7 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
           ))}
         </div>
       </section>
+      <RecurringPanel summary={summary} />
       <section className="panel p-wide">
         <div className="panel-head">
           <div>
@@ -292,6 +311,20 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
           ))}
         </div>
       </section>
+      {copying && !readOnly && (
+        <CopyBudgets
+          limits={copyable}
+          categories={summary.categories}
+          year={year}
+          month={month}
+          onClose={() => setCopying(false)}
+          onCopied={() => {
+            setCopying(false)
+            setRevision((n) => n + 1)
+            refresh()
+          }}
+        />
+      )}
       {editor && !readOnly && (
         <Modal title={title} onClose={() => !pending && setEditor(undefined)}>
           <form onSubmit={submit}>

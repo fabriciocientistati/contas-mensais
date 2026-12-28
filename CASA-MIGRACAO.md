@@ -9,6 +9,10 @@ As opções `new`, `upgrade` e `casa` da compilação atual já incluem a tabela
 Para os códigos de boleto e Pix, gere o incremento com
 `dotnet <DLL da API> --schema postgresql pagamento`. Ele cria somente `EntryPaymentCodes`.
 Em desenvolvimento, use `--schema sqlite pagamento` para atualizar um SQLite existente.
+Para os comprovantes, gere o incremento com
+`dotnet <DLL da API> --schema postgresql comprovantes`. Ele cria somente `EntryReceipts`, com o
+conteúdo dos arquivos no próprio banco. Aplique antes de publicar a API: sem a tabela, `/health`
+responde 503 e a nova versão não deve receber tráfego. Os arquivos passam a fazer parte do backup do banco.
 Valide o incremento em uma cópia antes de publicar a API.
 
 ## Como compartilhar
