@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ChevronRight, Copy, CreditCard, Receipt } from 'lucide-react'
+import { ChevronRight, CircleCheck, Copy, CreditCard, Receipt } from 'lucide-react'
 import { brl, dateLabel, errorMessage, months, type Entry, type Summary } from '../finance'
 import api from '../services/api'
 import { Loading } from '../ui'
@@ -26,6 +26,7 @@ const groups = [
 type Group = (typeof groups)[number][0]
 type Agenda = Record<Group, Bucket> & { pageSize: number }
 type PaymentType = 'todos' | 'avulsas' | 'faturas'
+const mobileAgenda = '(max-width: 640px)'
 
 export default function PaymentAgenda({
   summary,
@@ -48,12 +49,24 @@ export default function PaymentAgenda({
 }) {
   const [result, setResult] = useState<{ key: string; data: Agenda }>()
   const [selected, setSelected] = useState<Group>()
-  const [paymentType, setPaymentType] = useState<PaymentType>('todos')
+  const [desktopType, setPaymentType] = useState<PaymentType>('todos')
+  const [mobile, setMobile] = useState(() => window.matchMedia(mobileAgenda).matches)
+  const paymentType = mobile ? 'todos' : desktopType
   const [page, setPage] = useState(1)
   const [loadError, setLoadError] = useState('')
   const [retry, setRetry] = useState(0)
   const [copying, setCopying] = useState(false)
   const [manual, setManual] = useState<{ id: string; code: string; label: string }>()
+  useEffect(() => {
+    const media = window.matchMedia(mobileAgenda)
+    function change(event: MediaQueryListEvent) {
+      setMobile(event.matches)
+      setPage(1)
+      setManual(undefined)
+    }
+    media.addEventListener('change', change)
+    return () => media.removeEventListener('change', change)
+  }, [])
   const key = [year, month, paymentType, page].join('/')
   const data = result?.key === key ? result.data : undefined
   useEffect(() => {
@@ -106,15 +119,16 @@ export default function PaymentAgenda({
     }
   }
   const active =
-    selected ??
-    (data?.dueToday.count
-      ? 'dueToday'
-      : data?.overdue.count
-        ? 'overdue'
+    (selected && data?.[selected].count ? selected : undefined) ??
+    (data?.overdue.count
+      ? 'overdue'
+      : data?.dueToday.count
+        ? 'dueToday'
         : data?.nextWeek.count
           ? 'nextWeek'
           : 'selectedMonth')
   const bucket = data?.[active]
+  const periods = data ? groups.filter(([id]) => data[id].count > 0) : []
   const totalPages = Math.max(1, Math.ceil((bucket?.count ?? 0) / (data?.pageSize ?? 5)))
   return (
     <section className="panel payment-agenda-panel">
@@ -125,7 +139,7 @@ export default function PaymentAgenda({
         </button>
       </div>
       <div className="panel-body payment-agenda">
-        {!offline && (
+        {!offline && !mobile && (
           <label className="field payment-agenda-filter">
             Tipo de pagamento
             <select
@@ -162,50 +176,67 @@ export default function PaymentAgenda({
           <Loading />
         ) : (
           <>
-            <div className="agenda-tiles" role="group" aria-label="Período da agenda">
-              {groups.map(([key, title]) => (
-                <button
-                  key={key}
-                  className={key === 'overdue' ? 'overdue' : key === 'dueToday' ? 'today' : ''}
-                  aria-pressed={active === key}
-                  onClick={() => {
-                    setSelected(key)
-                    setPage(1)
-                    setManual(undefined)
-                  }}
-                >
-                  <span>{key === 'selectedMonth' ? `${months[month - 1]} de ${year}` : title}</span>
-                  <strong>{brl(data[key].amountCents)}</strong>
-                  <b>
-                    {data[key].count} {data[key].count === 1 ? 'pagamento' : 'pagamentos'}
-                  </b>
-                </button>
-              ))}
-            </div>
+            {periods.length > 0 && (
+              <div className="payment-agenda-periods" role="group" aria-label="Período da agenda">
+                {periods.map(([key, title]) => (
+                  <button
+                    key={key}
+                    aria-pressed={active === key}
+                    onClick={() => {
+                      setSelected(key)
+                      setPage(1)
+                      setManual(undefined)
+                    }}
+                  >
+                    <span>{key === 'selectedMonth' ? `${months[month - 1]} de ${year}` : title}</span>
+                    <span
+                      className="payment-period-count"
+                      aria-label={data[key].count + (data[key].count === 1 ? ' pagamento' : ' pagamentos')}
+                    >
+                      {data[key].count}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {bucket.count > 0 && (
+              <p className="payment-period-total">
+                {bucket.count} {bucket.count === 1 ? 'pagamento' : 'pagamentos'}
+                <strong>{brl(bucket.amountCents)}</strong>
+              </p>
+            )}
             {!bucket.rows.length && <p className="empty">Nenhum pagamento em aberto neste período.</p>}
             {bucket.rows.map((row) => (
               <article className="payment-agenda-row" key={row.id + row.dueDate}>
                 <div className="payment-agenda-info">
                   {row.invoice ? <CreditCard size={19} /> : <Receipt size={19} />}
                   <div>
-                    <strong>
+                    <strong title={(row.invoice ? 'Fatura · ' : '') + row.description}>
                       {row.invoice ? 'Fatura · ' : ''}
                       {row.description}
                     </strong>
-                    <small>Vencimento em {dateLabel(row.dueDate)}</small>
+                    <time dateTime={row.dueDate} title={'Vencimento em ' + dateLabel(row.dueDate)}>
+                      {dateLabel(row.dueDate)}
+                    </time>
                   </div>
                 </div>
                 <strong className="payment-agenda-amount">{brl(row.amountCents)}</strong>
-                <div className="actions">
+                <div className="payment-agenda-actions">
                   {row.invoice ? (
-                    <button className="btn small" onClick={() => viewInvoice(row.id, row.dueDate)}>
-                      Ver fatura
+                    <button
+                      className="btn small payment-agenda-primary"
+                      onClick={() => viewInvoice(row.id, row.dueDate)}
+                      aria-label={'Ver fatura · ' + row.description}
+                      title="Ver fatura"
+                    >
+                      <ChevronRight aria-hidden="true" />
+                      <span>Ver fatura</span>
                     </button>
                   ) : (
                     <>
                       {!readOnly && row.pix && (
                         <button
-                          className="btn small"
+                          className="btn small payment-agenda-copy"
                           disabled={copying}
                           onClick={() => void copy(row, 'pix')}
                         >
@@ -214,7 +245,7 @@ export default function PaymentAgenda({
                       )}
                       {!readOnly && row.boleto && (
                         <button
-                          className="btn small"
+                          className="btn small payment-agenda-copy"
                           disabled={copying}
                           onClick={() => void copy(row, 'boleto')}
                         >
@@ -222,8 +253,20 @@ export default function PaymentAgenda({
                         </button>
                       )}
                       {row.entry && (
-                        <button className="btn small" onClick={() => inspect(row.entry!, !readOnly)}>
-                          {readOnly ? 'Ver detalhes' : 'Marcar como paga'}
+                        <button
+                          className="btn small payment-agenda-primary"
+                          onClick={() => inspect(row.entry!, !readOnly)}
+                          aria-label={
+                            (readOnly ? 'Ver detalhes' : 'Marcar como paga') + ' · ' + row.description
+                          }
+                          title={readOnly ? 'Ver detalhes' : 'Marcar como paga'}
+                        >
+                          {readOnly ? (
+                            <ChevronRight aria-hidden="true" />
+                          ) : (
+                            <CircleCheck aria-hidden="true" />
+                          )}
+                          <span>{readOnly ? 'Ver detalhes' : 'Marcar como paga'}</span>
                         </button>
                       )}
                     </>

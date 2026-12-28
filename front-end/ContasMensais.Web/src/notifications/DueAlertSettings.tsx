@@ -124,8 +124,8 @@ export default function DueAlertSettings({ close, saved }: { close: () => void; 
             <input type="checkbox" name="inApp" defaultChecked={schedule.inApp} disabled={busy} />
           </label>
           <p className="muted">
-            Para receber por e-mail, confirme o endereço e ative o envio em Planejamento → Vencimentos por
-            e-mail.
+            Para receber por e-mail, confirme o endereço e ative o envio na seção Vencimentos por e-mail desta
+            página.
           </p>
           <h3>Notificações neste aparelho</h3>
           <p className="muted">

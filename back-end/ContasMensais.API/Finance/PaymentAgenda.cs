@@ -7,6 +7,22 @@ namespace ContasMensais.API.Finance;
 
 public static partial class FinanceModule
 {
+    internal static IQueryable<AgendaPayment> GroupPayments(IQueryable<Entry> expenses) =>
+        expenses.GroupBy(e => new { Id = e.CardId ?? e.Id, Invoice = e.CardId.HasValue, e.DueDate })
+            .Select(g => new AgendaPayment
+            {
+                Id = g.Key.Id, Invoice = g.Key.Invoice, DueDate = g.Key.DueDate,
+                AmountCents = g.Sum(e => e.AmountCents)
+            });
+
+    internal sealed class AgendaPayment
+    {
+        public Guid Id { get; init; }
+        public bool Invoice { get; init; }
+        public DateOnly DueDate { get; init; }
+        public long AmountCents { get; init; }
+    }
+
     private sealed record AgendaRow(Guid Id, bool Invoice, DateOnly DueDate, long AmountCents);
     private sealed record AgendaBucket(int Count, long AmountCents, List<AgendaRow> Rows);
 
@@ -31,17 +47,14 @@ public static partial class FinanceModule
 
         async Task<AgendaBucket> Group(IQueryable<Entry> entries)
         {
-            var groups = entries.GroupBy(e => new { Id = e.CardId ?? e.Id, Invoice = e.CardId.HasValue, e.DueDate });
+            var groups = GroupPayments(entries);
             var count = await groups.CountAsync(ct);
             var amount = await entries.SumAsync(e => e.AmountCents, ct);
-            var rows = await groups.Select(g => new
-                {
-                    g.Key.Id, g.Key.Invoice, g.Key.DueDate, Amount = g.Sum(e => e.AmountCents)
-                })
+            var rows = await groups
                 .OrderBy(g => g.DueDate).ThenBy(g => g.Id).ThenBy(g => g.Invoice)
                 .Skip((pagina - 1) * AgendaPageSize).Take(AgendaPageSize).ToListAsync(ct);
             return new AgendaBucket(count, amount, rows.Select(r =>
-                new AgendaRow(r.Id, r.Invoice, r.DueDate, r.Amount)).ToList());
+                new AgendaRow(r.Id, r.Invoice, r.DueDate, r.AmountCents)).ToList());
         }
 
         var overdue = await Group(open.Where(e => e.DueDate < today));

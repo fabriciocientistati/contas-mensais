@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Bell, Check, Pencil, Plus, Target, WalletCards } from 'lucide-react'
+import { Pencil, Plus, Target, WalletCards } from 'lucide-react'
 import {
   brl,
   dateLabel,
@@ -12,7 +12,6 @@ import {
 } from '../finance'
 import api from '../services/api'
 import { Loading, Modal } from '../ui'
-import MailReminders from './MailReminders'
 import { useSubmission } from './useSubmission'
 import './planning.css'
 
@@ -25,14 +24,8 @@ type Goal = {
   version: number
   dueDate: string | null
 }
-type Reminders = {
-  enabled: boolean
-  daysBefore: number
-  version: number
-  items: { id: string; kind: string; description: string; dueDate: string; amountCents: number }[]
-}
-type Plan = { budgets: Budget[]; goals: Goal[]; reminders: Reminders }
-type Editor = { type: 'budget'; budget?: Budget } | { type: 'goal'; goal?: Goal } | { type: 'reminder' }
+type Plan = { budgets: Budget[]; goals: Goal[] }
+type Editor = { type: 'budget'; budget?: Budget } | { type: 'goal'; goal?: Goal }
 
 function Progress({
   current,
@@ -96,11 +89,9 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
     Promise.all([
       api.get<Budget[]>('/orcamentos', { ...options, params: { ano: year, mes: month } }),
       api.get<Goal[]>('/metas', options),
-      api.get<Reminders>('/lembretes', options),
     ])
-      .then(([budgets, goals, reminders]) => {
-        if (!controller.signal.aborted)
-          setPlan({ budgets: budgets.data, goals: goals.data, reminders: reminders.data })
+      .then(([budgets, goals]) => {
+        if (!controller.signal.aborted) setPlan({ budgets: budgets.data, goals: goals.data })
       })
       .catch((reason) => {
         if (!controller.signal.aborted) setLoadError(errorMessage(reason))
@@ -132,7 +123,7 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
         'Orçamento salvo.',
         'put',
       )
-    } else if (editor.type === 'goal') {
+    } else {
       const targetCents = moneyToCents(field('target'))
       const currentCents = moneyToCents(field('current') || '0')
       if (!(targetCents > 0 && currentCents >= 0 && currentCents <= targetCents))
@@ -151,13 +142,6 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
         'Meta salva.',
         goal ? 'put' : 'post',
       )
-    } else {
-      void save(
-        '/lembretes',
-        { enabled: data.has('enabled'), daysBefore: Number(field('days')), version: plan.reminders.version },
-        'Lembretes atualizados.',
-        'put',
-      )
     }
   }
 
@@ -171,7 +155,7 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
       </div>
     )
   if (!plan) return <Loading />
-  const { budgets, goals, reminders } = plan
+  const { budgets, goals } = plan
   const categories = summary.categories.filter((c) => !budgets.some((b) => b.categoryId === c.id))
   const budget = editor?.type === 'budget' ? editor.budget : undefined
   const goal = editor?.type === 'goal' ? editor.goal : undefined
@@ -180,11 +164,9 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
       ? budget
         ? 'Editar orçamento'
         : 'Novo orçamento'
-      : editor?.type === 'goal'
-        ? goal
-          ? 'Atualizar meta'
-          : 'Nova meta'
-        : 'Pendências do espaço'
+      : goal
+        ? 'Atualizar meta'
+        : 'Nova meta'
 
   return (
     <div className="p-grid">
@@ -289,49 +271,6 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
           ))}
         </div>
       </section>
-      <MailReminders readOnly={readOnly} />
-      <section className="panel p-wide">
-        <div className="panel-head">
-          <h2 className="p-heading">
-            <Bell />
-            Pendências do espaço
-          </h2>
-          {!readOnly && (
-            <button className="btn small" onClick={() => open({ type: 'reminder' })}>
-              Configurar
-            </button>
-          )}
-        </div>
-        <div className="panel-body">
-          <p className="muted">
-            {reminders.enabled
-              ? 'Até 30 pendências vencidas e com vencimento nos próximos ' +
-                reminders.daysBefore +
-                ' dias, a partir de hoje.'
-              : 'Ative a lista para ver as receitas e despesas pendentes neste espaço.'}
-          </p>
-          <p className="muted">
-            Esta lista vale para todos no espaço. Configure seus avisos individuais pelo sino.
-          </p>
-          {reminders.enabled && !reminders.items.length && (
-            <div className="empty">
-              <Check /> Nenhum vencimento pendente nesse intervalo.
-            </div>
-          )}
-          {reminders.items.map((item) => (
-            <div key={item.id} className="p-line p-item">
-              <div>
-                <strong>{item.description}</strong>
-                <div className="muted">
-                  {dateLabel(item.dueDate)} · {item.kind === 'despesa' ? 'A pagar' : 'A receber'}
-                </div>
-              </div>
-              {item.dueDate < summary.today && <span className="tag red">Em atraso</span>}
-              <strong>{brl(item.amountCents)}</strong>
-            </div>
-          ))}
-        </div>
-      </section>
       <section className="panel p-wide">
         <div className="panel-head">
           <div>
@@ -421,25 +360,6 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
                       inputMode="decimal"
                       placeholder="0,00"
                       defaultValue={goal && moneyText(goal.currentCents)}
-                    />
-                  </label>
-                </>
-              )}
-              {editor.type === 'reminder' && (
-                <>
-                  <label className="p-check span2">
-                    <input name="enabled" type="checkbox" defaultChecked={reminders.enabled} />
-                    Mostrar pendências deste espaço em Planejamento
-                  </label>
-                  <label className="field span2">
-                    Dias de antecedência
-                    <input
-                      name="days"
-                      type="number"
-                      min="0"
-                      max="30"
-                      required
-                      defaultValue={reminders.daysBefore}
                     />
                   </label>
                 </>

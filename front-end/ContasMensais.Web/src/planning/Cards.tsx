@@ -1,5 +1,6 @@
+import { merchantDisplay } from '../merchantDisplay'
 import { useEffect, useState, type FormEvent } from 'react'
-import { ChevronDown, CreditCard, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { ChevronDown, CreditCard, Ellipsis, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { brl, dateLabel, errorMessage, moneyText, moneyToCents, months, type ViewProps } from '../finance'
 import api from '../services/api'
 import { Loading, Modal } from '../ui'
@@ -56,6 +57,13 @@ function invoicesByDate(items: Item[]) {
   return [...invoices].sort(([a], [b]) => a.localeCompare(b))
 }
 
+function billStatus(due: string, today: string, paid: string | null, showPaidDate = false) {
+  if (paid) return { text: showPaidDate ? 'Paga em ' + dateLabel(paid) : 'Paga', tone: 'green' }
+  if (due < today) return { text: 'Vencida', tone: 'red' }
+  if (due === today) return { text: 'Hoje', tone: 'amber' }
+  return { text: 'Em aberto', tone: '' }
+}
+
 export default function Cards({
   summary,
   year,
@@ -95,6 +103,15 @@ export default function Cards({
       })
     return () => controller.abort()
   }, [year, month, revision, summary])
+  useEffect(() => {
+    function closeMenus(event: PointerEvent) {
+      for (const menu of document.querySelectorAll<HTMLDetailsElement>('.purchase-actions[open]')) {
+        if (!menu.contains(event.target as Node)) menu.open = false
+      }
+    }
+    document.addEventListener('pointerdown', closeMenus)
+    return () => document.removeEventListener('pointerdown', closeMenus)
+  }, [])
 
   function open(value: Editor) {
     setError('')
@@ -214,7 +231,10 @@ export default function Cards({
           Faturas com vencimento em {months[month - 1].toLowerCase()} de {year}.
         </p>
         {!readOnly && wallets.length > 0 && (
-          <button className="btn primary" onClick={() => open({ type: 'card' })}>
+          <button
+            className={'btn' + (cards.some((card) => card.id === expanded) ? '' : ' primary')}
+            onClick={() => open({ type: 'card' })}
+          >
             <Plus />
             Novo cartão
           </button>
@@ -235,6 +255,10 @@ export default function Cards({
         .sort((a, b) => Number(b.id === targetCard) - Number(a.id === targetCard))
         .map((card) => {
           const invoices = invoicesByDate(card.items)
+          const invoiceSummary = invoices.find(([, items]) => !items[0].paidDate) ?? invoices[0]
+          const compactStatus =
+            invoiceSummary && billStatus(invoiceSummary[0], summary.today, invoiceSummary[1][0].paidDate)
+          const firstOpenDue = invoices.find(([, items]) => !items[0].paidDate)?.[0]
           const invoiceTotal = invoices
             .flatMap(([, items]) => items)
             .reduce((sum, item) => sum + item.amountCents, 0)
@@ -263,14 +287,28 @@ export default function Cards({
                       <ChevronDown className="p-card-chevron" aria-hidden="true" />
                     </button>
                   </h2>
-                  <div className="muted p-card-compact">
-                    <span>
-                      Fatura de {selectedMonth} <strong>{brl(invoiceTotal)}</strong>
-                    </span>
-                    <span>
-                      Limite disponível <strong>{brl(Math.max(0, card.limitCents - card.openCents))}</strong>
-                    </span>
-                  </div>
+                  {!isExpanded && (
+                    <div className="muted p-card-compact">
+                      {invoiceSummary && (
+                        <span>
+                          Fatura de {selectedMonth} <strong>{brl(invoiceTotal)}</strong>
+                        </span>
+                      )}
+                      {invoiceSummary && compactStatus && (
+                        <span>
+                          {invoiceSummary[1][0].paidDate ? 'Vencimento' : 'Vence em'}{' '}
+                          {dateLabel(invoiceSummary[0])}
+                          <span className={'tag ' + compactStatus.tone}>{compactStatus.text}</span>
+                          {invoices.length > 1 && <small>+{invoices.length - 1} no mês</small>}
+                        </span>
+                      )}
+                      {!invoiceSummary && <span>Sem fatura no mês</span>}
+                      <span>
+                        Limite disponível{' '}
+                        <strong>{brl(Math.max(0, card.limitCents - card.openCents))}</strong>
+                      </span>
+                    </div>
+                  )}
                 </div>
                 {!readOnly && (
                   <div className="p-actions">
@@ -282,7 +320,7 @@ export default function Cards({
                       <Pencil /> Editar cartão
                     </button>
                     <button
-                      className="btn small"
+                      className={'btn small' + (isExpanded && !firstOpenDue ? ' primary' : '')}
                       disabled={!summary.categories.length}
                       onClick={() => open({ type: 'purchase', card })}
                     >
@@ -295,6 +333,36 @@ export default function Cards({
                 <div className="panel-body" id={panelId}>
                   {!summary.categories.length && (
                     <p className="muted">Cadastre uma categoria para registrar compras.</p>
+                  )}
+                  {invoices.length > 0 && (
+                    <div className="p-bills">
+                      {invoices.map(([due, items]) => {
+                        const total = items.reduce((sum, item) => sum + item.amountCents, 0)
+                        const settled = items[0].paidDate
+                        const status = billStatus(due, summary.today, settled, true)
+                        return (
+                          <div className="p-bill" key={due}>
+                            <div className="p-line">
+                              <h3>
+                                Fatura · {due.slice(8, 10)} de {months[month - 1].toLowerCase()}
+                              </h3>
+                              <span className={'tag ' + status.tone}>{status.text}</span>
+                            </div>
+                            <strong>{brl(total)}</strong>
+                            <p className="muted">Vence em {dateLabel(due)}</p>
+                            {!settled && !readOnly && (
+                              <button
+                                className={'btn small' + (due === firstOpenDue ? ' primary' : '')}
+                                aria-label={'Pagar fatura de ' + dateLabel(due)}
+                                onClick={() => open({ type: 'pay', card, due, total })}
+                              >
+                                Pagar fatura
+                              </button>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
                   )}
                   <div className="p-invoice">
                     <div className="p-card">
@@ -324,17 +392,6 @@ export default function Cards({
                       </div>
                     </div>
                     <div className="p-card-metrics">
-                      <div className="p-bill">
-                        <span>
-                          Fatura de {selectedMonth} de {year}
-                        </span>
-                        <strong>{brl(invoiceTotal)}</strong>
-                        <small className="muted">
-                          {invoices.length
-                            ? `${invoices.length} ${invoices.length === 1 ? 'vencimento' : 'vencimentos'}`
-                            : 'Sem compras no mês'}
-                        </small>
-                      </div>
                       <div className="p-bill">
                         <div>
                           <span>Próxima fatura em aberto</span>
@@ -372,88 +429,86 @@ export default function Cards({
                       </div>
                     </div>
                   </div>
-                  {invoices.length > 0 && (
-                    <div className="p-bills">
-                      {invoices.map(([due, items]) => {
-                        const total = items.reduce((sum, item) => sum + item.amountCents, 0)
-                        const settled = items[0].paidDate
-                        const overdue = due < summary.today
-                        return (
-                          <div className="p-bill" key={due}>
-                            <div className="p-line">
-                              <h3>
-                                Fatura · {due.slice(8, 10)} de {months[month - 1].toLowerCase()}
-                              </h3>
-                              <span className={'tag ' + (settled ? 'green' : overdue ? 'red' : 'amber')}>
-                                {settled ? 'Paga' : overdue ? 'Vencida' : 'Em aberto'}
-                              </span>
-                            </div>
-                            <strong>{brl(total)}</strong>
-                            <p className="muted">Vence em {dateLabel(due)}</p>
-                            {settled ? (
-                              <span className="tag green">Paga em {dateLabel(settled)}</span>
-                            ) : (
-                              !readOnly && (
-                                <button
-                                  className="btn primary small"
-                                  aria-label={'Pagar fatura de ' + dateLabel(due)}
-                                  onClick={() => open({ type: 'pay', card, due, total })}
-                                >
-                                  Pagar fatura
-                                </button>
-                              )
-                            )}
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )}
+                  {!invoices.length && <p className="muted">Sem fatura no mês selecionado.</p>}
                   {card.items.length > 0 && (
                     <details className="p-purchase-list">
                       <summary>Compras do mês ({card.items.length})</summary>
-                      {card.items.slice(0, purchaseLimit).map((item) => (
-                        <article className="p-item p-line" key={item.id}>
-                          <div>
-                            <strong>{item.description}</strong>
-                            <div className="muted">
-                              {dateLabel(item.purchaseDate)} ·{' '}
-                              {item.installmentCount > 1
-                                ? 'Parcela ' +
-                                  item.installment +
-                                  '/' +
-                                  item.installmentCount +
-                                  ' de uma compra de ' +
-                                  brl(item.contractCents)
-                                : 'À vista'}
-                              {invoices.length > 1 && ' · Fatura de ' + dateLabel(item.dueDate)}
+                      {card.items.slice(0, purchaseLimit).map((item) => {
+                        const name = merchantDisplay(item.description)
+                        return (
+                          <article className="p-item p-line p-purchase" key={item.id}>
+                            <div>
+                              <strong>{name}</strong>
+                              <div className="muted">
+                                {dateLabel(item.purchaseDate)} ·{' '}
+                                {item.installmentCount > 1
+                                  ? 'Parcela ' +
+                                    item.installment +
+                                    '/' +
+                                    item.installmentCount +
+                                    ' de uma compra de ' +
+                                    brl(item.contractCents)
+                                  : 'À vista'}
+                                {invoices.length > 1 && ' · Fatura de ' + dateLabel(item.dueDate)}
+                              </div>
+                              {name !== item.description && (
+                                <details className="merchant-source">
+                                  <summary>Descrição original</summary>
+                                  <span>{item.description}</span>
+                                </details>
+                              )}
                             </div>
-                          </div>
-                          <div className="p-actions">
-                            <strong>{brl(item.amountCents)}</strong>
-                            {item.reversedDate ? (
-                              <span className="tag">Estornada em {dateLabel(item.reversedDate)}</span>
-                            ) : (
-                              !readOnly && (
-                                <>
-                                  <button
-                                    className="btn small"
-                                    aria-label={'Editar compra ' + item.description}
-                                    onClick={() => setPurchaseEdit({ card, item })}
+                            <div className="p-actions">
+                              <strong>{brl(item.amountCents)}</strong>
+                              {item.reversedDate ? (
+                                <span className="tag">Estornada em {dateLabel(item.reversedDate)}</span>
+                              ) : (
+                                !readOnly && (
+                                  <details
+                                    className="purchase-actions"
+                                    onBlur={(event) => {
+                                      const next = event.relatedTarget
+                                      if (next && !event.currentTarget.contains(next))
+                                        event.currentTarget.open = false
+                                    }}
+                                    onKeyDown={(event) => {
+                                      if (event.key !== 'Escape' || !event.currentTarget.open) return
+                                      event.currentTarget.open = false
+                                      event.currentTarget.querySelector('summary')?.focus()
+                                    }}
                                   >
-                                    <Pencil /> Editar compra
-                                  </button>
-                                  <button
-                                    className="btn small"
-                                    onClick={() => open({ type: 'refund', card, item })}
-                                  >
-                                    <RotateCcw /> Estornar
-                                  </button>
-                                </>
-                              )
-                            )}
-                          </div>
-                        </article>
-                      ))}
+                                    <summary className="btn small" aria-label={'Ações de ' + name}>
+                                      <Ellipsis aria-hidden="true" />
+                                    </summary>
+                                    <div className="purchase-actions-options">
+                                      <button
+                                        type="button"
+                                        className="btn small"
+                                        onClick={(event) => {
+                                          event.currentTarget.closest('details')?.removeAttribute('open')
+                                          setPurchaseEdit({ card, item })
+                                        }}
+                                      >
+                                        <Pencil /> Editar compra
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="btn small"
+                                        onClick={(event) => {
+                                          event.currentTarget.closest('details')?.removeAttribute('open')
+                                          open({ type: 'refund', card, item })
+                                        }}
+                                      >
+                                        <RotateCcw /> Estornar
+                                      </button>
+                                    </div>
+                                  </details>
+                                )
+                              )}
+                            </div>
+                          </article>
+                        )
+                      })}
                       {purchaseLimit < card.items.length && (
                         <button
                           type="button"

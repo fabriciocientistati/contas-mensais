@@ -1,5 +1,9 @@
 using System.Net.Http.Json;
 using System.Text.Json;
+using ContasMensais.API.DbContext;
+using ContasMensais.API.Finance;
+using ContasMensais.API.Planning;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using static ContasMensais.API.Tests.ApiPrivadaFactory;
 using static System.Net.HttpStatusCode;
@@ -138,6 +142,62 @@ public sealed class InAppTests
     }
 
     [Fact]
+    public async Task SinoAgrupaComprasPorCartaoEVencimentoAntesDePaginar()
+    {
+        await using var api = new ApiPrivadaFactory();
+        await api.InicializarAsync();
+        using var owner = await api.EntrarAsync(Dono);
+        var today = await Today(owner);
+        var wallet = await Wallet(owner);
+        await using var scope = api.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var card = new Card { OwnerId = Dono, WalletId = wallet, Name = "Cartão da casa", LimitCents = 10000,
+            DueDay = 10, ClosingDay = 3 };
+        Entry Purchase(DateOnly due, long cents) => new()
+        {
+            OwnerId = Dono, Description = "Compra individual", Kind = "despesa", CardId = card.Id,
+            DueDate = due, AmountCents = cents
+        };
+        var paid = Purchase(today.AddDays(3), 20000);
+        paid.PaidDate = today;
+        db.Add(card);
+        db.AddRange(Purchase(today.AddDays(3), 100), Purchase(today.AddDays(3), 200),
+            Purchase(today.AddDays(4), 400), paid);
+        await db.SaveChangesAsync();
+        await Expense(owner, today.AddDays(3), 500);
+
+        var summary = await Get(owner, Summary);
+        Assert.Equal(3, Number(summary, "upcoming"));
+        Assert.Equal(2, Number(summary, "scheduled"));
+        var page = await Get(owner, Inbox + "?filter=soon&pageSize=2");
+        Assert.Equal(3, Number(page, "total"));
+        Assert.Equal(1200, Number(page, "upcomingCents"));
+        var invoice = Assert.Single(page.GetProperty("agenda").EnumerateArray(), r => r.GetProperty("invoice").GetBoolean());
+        Assert.Equal(card.Id, Id(invoice));
+        Assert.Equal(card.Name, invoice.GetProperty("description").GetString());
+        Assert.Equal(300, Number(invoice, "amountCents"));
+        var next = await Get(owner, Inbox + "?filter=soon&pageSize=2&page=2");
+        Assert.Equal(400, Number(Assert.Single(next.GetProperty("agenda").EnumerateArray()), "amountCents"));
+        var overview = (await Get(owner, "/financeiro/agenda-pagamentos")).GetProperty("nextWeek");
+        Assert.Equal(Number(page, "total"), Number(overview, "count"));
+        Assert.Equal(Number(page, "upcomingCents"), Number(overview, "amountCents"));
+
+        var date = today.AddDays(3);
+        var ledger = $"/lancamentos?ano={date.Year}&mes={date.Month}&status=aberto&dueDate={date:yyyy-MM-dd}";
+        var grouped = await Get(owner, ledger + "&grouped=true&pageSize=1");
+        Assert.Equal(2, Number(grouped, "groupCount"));
+        Assert.Equal(3, Number(grouped, "total"));
+        Assert.Equal(800, Number(grouped, "expenseCents"));
+        var secondPage = await Get(owner, ledger + "&grouped=true&pageSize=1&page=2");
+        var header = Assert.Single(new[] { grouped, secondPage }.SelectMany(p => p.GetProperty("rows").EnumerateArray()),
+            r => r.GetProperty("invoice").GetBoolean());
+        Assert.Equal(2, Number(header, "count"));
+        Assert.Equal(300, Number(header, "amountCents"));
+        var details = await Get(owner, ledger + "&cardId=" + card.Id);
+        Assert.Equal(2, details.GetProperty("items").GetArrayLength());
+    }
+
+    [Fact]
     public async Task AgendaSemCortePorMesComSomasExatasEPrazoIndividual()
     {
         await using var api = new ApiPrivadaFactory();
@@ -251,7 +311,7 @@ public sealed class InAppTests
         Assert.Equal(6668, Number(paid, "amountCents"));
         Assert.Equal(2, Number(paid, "count"));
         Assert.Equal("Fatura do cartão", paid.GetProperty("description").GetString());
-        Assert.Equal(4, Number(await Get(owner, Inbox), "total"));
+        Assert.Equal(2, Number(await Get(owner, Inbox), "total"));
 
         const string content = "data;tipo;descricao;valor;categoria;conta;liquidacao\n" +
             "05/01/2025;despesa;Água;10,51;;;\n06/01/2025;despesa;Luz;20,52;;;\n";

@@ -369,7 +369,7 @@ export default function MailReminders({ readOnly }: { readOnly: boolean }) {
                   {settings.enabled &&
                     settings.verified &&
                     (settings.scheduledOffsets
-                      ? 'Segue os prazos configurados em Notificações → Configurar prazos.'
+                      ? 'Segue os prazos configurados em Configurações → Avisos.'
                       : settings.daysBefore === 0
                         ? 'Inclui despesas vencidas e as que vencem hoje.'
                         : settings.daysBefore === 1
@@ -487,7 +487,7 @@ export default function MailReminders({ readOnly }: { readOnly: boolean }) {
               )}
               <p className="muted span2">
                 {settings.scheduledOffsets
-                  ? 'O resumo segue os prazos em Notificações → Configurar prazos.'
+                  ? 'O resumo segue os prazos em Configurações → Avisos.'
                   : 'Inclui despesas em aberto até o prazo escolhido, inclusive as vencidas e as de hoje.'}
               </p>
               <p className="notice span2">
@@ -646,7 +646,7 @@ function MailRecipients({ personal, refreshId }: { personal: boolean; refreshId:
               </span>
             ))
           ) : (
-            <span className="caption">Selecione ao menos um prazo em Notificações → Configurar prazos.</span>
+            <span className="caption">Selecione ao menos um prazo em Configurações → Avisos.</span>
           )}
         </div>
       )}

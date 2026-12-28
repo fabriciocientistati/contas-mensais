@@ -22,7 +22,6 @@ import { brl, dateLabel, errorMessage, type Entry, type ViewProps } from '../fin
 import api from '../services/api'
 import { Loading, Modal } from '../ui'
 import { DueRow } from './DueRow'
-import DueAlertSettings from './DueAlertSettings'
 import type { Activity, Inbox, Preferences } from './inbox'
 import './center.css'
 
@@ -36,6 +35,8 @@ type Props = ViewProps & {
   offline: boolean
   zone: string
   inspect: (entry: Entry, quick?: boolean) => void
+  viewInvoice: (cardId: string, dueDate: string) => void
+  manageNotices: () => void
   onClose: () => void
 }
 const actions = {
@@ -60,7 +61,15 @@ const options = [
 ] as const
 const pageSize = 20
 
-function Settings({ value, close, saved }: { value: Preferences; close: () => void; saved: () => void }) {
+export function InboxPreferences({
+  value,
+  close,
+  saved,
+}: {
+  value: Preferences
+  close: () => void
+  saved: () => void
+}) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -196,6 +205,8 @@ export function Center({
   offline,
   zone,
   inspect,
+  viewInvoice,
+  manageNotices,
   onClose,
   summary,
   readOnly,
@@ -209,8 +220,6 @@ export function Center({
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
-  const [settings, setSettings] = useState<Preferences>()
-  const [dueSettings, setDueSettings] = useState(false)
   const key = [tab, filter, page].join('-')
   const data = result?.key === key ? result.data : undefined
   const agenda = tab === 'agenda'
@@ -332,10 +341,10 @@ export function Center({
         tools={
           <button
             className="icon-btn prefs-trigger"
-            title="Meus avisos"
-            aria-label="Meus avisos"
-            disabled={!d || disabled}
-            onClick={() => setSettings(d?.preferences)}
+            title="Configurações de avisos"
+            aria-label="Configurações de avisos"
+            disabled={disabled}
+            onClick={manageNotices}
           >
             <SlidersHorizontal />
           </button>
@@ -395,14 +404,6 @@ export function Center({
                   onClick={() => select(filter === 'scheduled' ? 'all' : 'scheduled')}
                 >
                   <Bell /> Alertas de hoje ({d.scheduled ?? 0})
-                </button>
-                <button
-                  type="button"
-                  className="link"
-                  disabled={disabled}
-                  onClick={() => setDueSettings(true)}
-                >
-                  Configurar prazos
                 </button>
               </div>
               {household && (
@@ -480,7 +481,7 @@ export function Center({
         <div
           className="inbox-scroll"
           key={key}
-          aria-label={agenda ? 'Despesas em aberto' : 'Histórico de atividades'}
+          aria-label={agenda ? 'Pagamentos em aberto' : 'Histórico de atividades'}
         >
           {!data ? (
             !error && !offline && <Loading />
@@ -489,8 +490,8 @@ export function Center({
               <Bell />
               {agenda
                 ? filter === 'all'
-                  ? 'Nenhuma despesa em aberto.'
-                  : 'Nenhuma despesa neste prazo.'
+                  ? 'Nenhum pagamento em aberto.'
+                  : 'Nenhum pagamento neste prazo.'
                 : filter === 'unread'
                   ? 'Você está em dia com as atividades.'
                   : 'Nenhuma atividade por aqui.'}
@@ -498,13 +499,13 @@ export function Center({
           ) : agenda ? (
             data.agenda.map((e) => (
               <DueRow
-                key={e.id}
-                entry={e}
+                key={e.id + e.dueDate + e.invoice}
+                payment={e}
                 categories={summary.categories}
                 today={data.today}
                 readOnly={readOnly}
                 busy={disabled}
-                inspect={(e, q) => open(e.id, q)}
+                open={(quick) => (e.invoice ? viewInvoice(e.id, e.dueDate) : void open(e.id, quick))}
               />
             ))
           ) : (
@@ -544,28 +545,6 @@ export function Center({
           </div>
         )}
       </Modal>
-      {settings && (
-        <Settings
-          value={settings}
-          close={() => setSettings(undefined)}
-          saved={() => {
-            setSettings(undefined)
-            select('all')
-            setMessage('Preferências atualizadas.')
-            refresh()
-          }}
-        />
-      )}
-      {dueSettings && (
-        <DueAlertSettings
-          close={() => setDueSettings(false)}
-          saved={() => {
-            setDueSettings(false)
-            refresh()
-            setMessage('Prazos atualizados.')
-          }}
-        />
-      )}
     </>
   )
 }

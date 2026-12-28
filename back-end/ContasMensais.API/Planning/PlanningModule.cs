@@ -141,11 +141,30 @@ public static partial class PlanningModule
         var enabled = setting?.Enabled ?? false;
         var daysBefore = setting?.DaysBefore ?? 3;
         var through = FinanceModule.Today(ctx).AddDays(daysBefore);
-        var items = await db.Set<Entry>().AsNoTracking()
-            .Where(x => enabled && x.OwnerId == owner && !x.Cancelled && x.PaidDate == null && x.DueDate <= through)
-            .OrderBy(x => x.DueDate).ThenBy(x => x.Id).Take(30)
-            .Select(x => new { x.Id, x.Kind, x.Description, x.DueDate, x.AmountCents }).ToListAsync();
-        return Results.Ok(new { Enabled = enabled, DaysBefore = daysBefore, Version = setting?.Version ?? 0, Items = items });
+        if (!enabled)
+            return Results.Ok(new { Enabled = false, DaysBefore = daysBefore, Version = setting?.Version ?? 0, Items = Array.Empty<object>() });
+
+        var open = db.Set<Entry>().AsNoTracking()
+            .Where(x => x.OwnerId == owner && !x.Cancelled && x.PaidDate == null && x.DueDate <= through);
+        var rows = await FinanceModule.GroupPayments(open).OrderBy(x => x.DueDate).ThenBy(x => x.Id)
+            .Take(30).ToListAsync(ctx.RequestAborted);
+        var cardIds = rows.Where(x => x.Invoice).Select(x => x.Id).Distinct().ToArray();
+        var entryIds = rows.Where(x => !x.Invoice).Select(x => x.Id).ToArray();
+        var cards = await db.Set<Card>().AsNoTracking().Where(x => x.OwnerId == owner && cardIds.Contains(x.Id))
+            .ToDictionaryAsync(x => x.Id, x => x.Name, ctx.RequestAborted);
+        var entries = await open.Where(x => entryIds.Contains(x.Id)).Select(x => new { x.Id, x.Kind, x.Description })
+            .ToDictionaryAsync(x => x.Id, ctx.RequestAborted);
+        var items = rows.Select(x =>
+        {
+            var entry = entries.GetValueOrDefault(x.Id);
+            return new
+            {
+                x.Id, x.Invoice, x.DueDate, x.AmountCents,
+                Kind = x.Invoice ? "despesa" : entry?.Kind,
+                Description = x.Invoice ? cards.GetValueOrDefault(x.Id, "Cartão") : entry?.Description
+            };
+        }).Where(x => x.Description != null);
+        return Results.Ok(new { Enabled = true, DaysBefore = daysBefore, Version = setting?.Version ?? 0, Items = items });
     }
 
     private static Task<IResult> SaveReminders(HttpContext ctx, AppDbContext db, ReminderRequest request) =>

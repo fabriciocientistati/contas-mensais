@@ -1,6 +1,6 @@
 # Vencimentos por e-mail no Railway
 
-O aplicativo envia no máximo um resumo por endereço, espaço e dia local. Em **Planejamento → Vencimentos por e-mail**, o e-mail já confirmado da conta aparece em **Meu espaço**. Em **Nossa casa**, cada integrante pode confirmar e ativar os próprios destinatários. Cada resumo inclui somente despesas do espaço correspondente. O histórico antigo só pode ser incluído na entrega do e-mail principal.
+O aplicativo envia no máximo um resumo por endereço, espaço e dia local. Em **Configurações → Avisos → Vencimentos por e-mail**, o e-mail já confirmado da conta aparece em **Meu espaço**. Em **Nossa casa**, cada integrante pode confirmar e ativar os próprios destinatários. Cada resumo inclui somente despesas do espaço correspondente. O histórico antigo só pode ser incluído na entrega do e-mail principal.
 
 Em uma instalação com `MailPreferences`, `MailDeliveries` e `FinancialSpaces` já existentes, gere e aplique `dotnet <DLL da API> --schema postgresql destinatarios` antes de subir esta versão. A migração cria `MailRecipients` e amplia a chave de deduplicação de `MailDeliveries`, preservando os registros anteriores. Nenhum destinatário adicional é ativado pela migração.
 
@@ -63,7 +63,7 @@ O serviço verifica a agenda a cada minuto enquanto a API está ativa. Garanta d
 
 ## 3. Validar no aplicativo
 
-1. Entre no espaço pessoal e abra **Planejamento → Vencimentos por e-mail**. **Ver prévia** consulta as pendências de hoje, com a antecedência salva. Não envia mensagens, não altera o banco e não consome a cota diária do resumo.
+1. Entre no espaço pessoal e abra **Configurações → Avisos → Vencimentos por e-mail**. **Ver prévia** consulta as pendências de hoje, com a antecedência salva. Não envia mensagens, não altera o banco e não consome a cota diária do resumo.
 2. Como administrador, clique em **Verificar conexão**. Essa ação solicita autorização ao Google sem enviar e-mail. O sucesso não confirma recebimento pela caixa postal.
 3. Escolha **Enviar código por e-mail**. Este é o primeiro envio real, destinado exclusivamente ao endereço cadastrado da sessão. Insira o código de seis dígitos em **Confirmar endereço**. Ele vale dez minutos, com no máximo cinco tentativas. Para outro código, espere pelo menos um minuto.
 4. Abra **Configurar envio**, escolha o horário, o intervalo de 0 a 30 dias e confirme em **Ativar envio diário**. O fuso vem de Configurações. Se a hora de hoje já tiver passado, o serviço poderá processar o resumo no próximo ciclo.
@@ -89,3 +89,4 @@ O **histórico anterior** só entra mediante escolha do titular mapeado. Trata-s
 O titular pode **Desativar envio** no aplicativo. Para pausar o serviço inteiro, defina `EmailSettings__Enabled=false` e reinicie as instâncias. Uma mensagem já aceita pelo Google não pode ser recolhida. Em caso de retorno à versão privada anterior, preserve as duas tabelas novas e mantenha os avisos desativados. Não reative o agendador global antigo.
 
 A tabela de controle armazena titular, data local, tentativas e estado da operação. Não guarda conteúdo da mensagem. A confirmação mantém o endereço e um resumo criptográfico do desafio com sal, com validade limitada. O provedor de e-mail processa o conteúdo enviado. Considere as cópias e a retenção no provedor ao comunicar a política de privacidade.
+

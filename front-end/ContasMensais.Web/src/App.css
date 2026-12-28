@@ -5,7 +5,7 @@
   font-size: 1.14rem;
   letter-spacing: -0.055em;
   font-weight: 720;
-  color: #172d38;
+  color: light-dark(#172d38, var(--muted));
   white-space: nowrap;
 }
 .brand > span > span {
@@ -15,7 +15,7 @@
   flex: none;
 }
 .sidebar {
-  background: #fff;
+  background: var(--surface);
   position: fixed;
   inset: 0 auto 0 0;
   width: var(--side);
@@ -47,7 +47,7 @@
 .demo-link {
   padding: 14px 15px;
   border-radius: 11px;
-  color: #506171;
+  color: light-dark(#506171, var(--muted));
   font-weight: 530;
   letter-spacing: -0.01em;
 }
@@ -58,7 +58,7 @@
 .navigation button:not(:disabled):hover,
 .demo-link:hover {
   background: var(--soft);
-  color: #0c745c;
+  color: light-dark(#0c745c, var(--accent));
 }
 .navigation button[aria-current='page'] {
   background: #e4f5ee;
@@ -111,8 +111,8 @@
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: #ddf3ed;
-  color: #14745e;
+  background: light-dark(#ddf3ed, var(--green-soft));
+  color: light-dark(#14745e, var(--accent));
   width: 38px;
   height: 38px;
   font-size: 0.83rem;
@@ -166,8 +166,8 @@
 }
 .month-picker,
 .bell {
-  background: #fff;
-  border: 1px solid #dfe5ea;
+  background: var(--surface);
+  border: 1px solid light-dark(#dfe5ea, var(--control-border));
   box-shadow: 0 1px 2px #1f374505;
   border-radius: 11px;
   height: 43px;
@@ -187,7 +187,7 @@
 }
 .month-label svg,
 .bell svg {
-  color: #455b6a;
+  color: light-dark(#455b6a, var(--muted));
 }
 .month-label svg {
   width: 17px;
@@ -219,7 +219,7 @@
   background: #ed704e;
   width: 9px;
   height: 9px;
-  border: 1.7px solid #fff;
+  border: 1.7px solid var(--surface);
   border-radius: 50%;
   position: absolute;
   right: 10px;
@@ -254,7 +254,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  color: #4f6170;
+  color: light-dark(#4f6170, var(--muted));
   font-size: 0.835rem;
   font-weight: 540;
   letter-spacing: -0.013em;
@@ -276,8 +276,8 @@
   border-radius: 11px;
   width: 36px;
   height: 36px;
-  background: #def7ed;
-  color: #088c68;
+  background: light-dark(#def7ed, var(--green-soft));
+  color: light-dark(#088c68, var(--accent));
 }
 .metric-icon svg {
   width: 20px;
@@ -302,7 +302,7 @@
 }
 .metric > span b {
   font-weight: 600;
-  color: #425361;
+  color: light-dark(#425361, var(--muted));
 }
 .balance {
   background: linear-gradient(108deg, #07584e, #07826a);
@@ -359,7 +359,7 @@
   margin: 0 var(--pad);
   font-size: 0.77rem;
   font-weight: 490;
-  color: #576571;
+  color: light-dark(#576571, var(--muted));
 }
 .chart-legend span,
 .plot-info span {
@@ -404,7 +404,7 @@
   position: absolute;
   white-space: nowrap;
   font-size: 0.7rem;
-  color: #657587;
+  color: light-dark(#657587, var(--muted));
 }
 .grid-line span {
   right: calc(100% + 12px);
@@ -526,7 +526,7 @@
   gap: 9px;
   text-align: left;
   padding: 9px 0;
-  color: #415465;
+  color: light-dark(#415465, var(--muted));
   font-size: 0.805rem;
 }
 .category-key button:hover {
@@ -572,10 +572,11 @@
   }
   .grid-line span {
     right: calc(100% + 7px);
-    font-size: 0.6rem;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
   }
   .plot-hit span {
-    font-size: 0.6rem;
+    font-size: 0.75rem;
   }
 }
 .late {
@@ -673,7 +674,7 @@
 .track {
   flex: 1;
   height: 7px;
-  background: #edf1f3;
+  background: light-dark(#edf1f3, var(--soft));
   border-radius: 10px;
   overflow: hidden;
 }
@@ -805,7 +806,7 @@
   display: grid;
   grid-template-columns: 47fr 53fr;
   min-height: 100dvh;
-  background: white;
+  background: var(--surface);
 }
 .auth-side {
   background:
@@ -1036,7 +1037,7 @@
     font-size: 0.755rem;
   }
   .metric > span {
-    font-size: 0.72rem;
+    font-size: 0.75rem;
   }
   .metric > strong {
     margin-top: 14px;
@@ -1065,7 +1066,7 @@
     gap: 8px;
   }
   .due-row .tag {
-    font-size: 0.68rem;
+    font-size: 0.75rem;
     padding: 5px;
   }
   .due-row .btn {
@@ -1089,7 +1090,8 @@
     padding: 24px 19px 110px;
   }
   .mobile-nav {
-    display: flex;
+    display: grid;
+    grid-template-columns: 1fr 1.23fr 1.32fr 0.84fr 0.61fr;
     position: fixed;
     z-index: 5;
     bottom: 0;
@@ -1097,7 +1099,7 @@
     right: 0;
     align-items: center;
     border-top: 1px solid var(--line);
-    background: white;
+    background: var(--surface);
     padding: 8px 4px calc(8px + env(safe-area-inset-bottom));
     box-shadow: 0 -3px 13px #15254505;
   }
@@ -1106,9 +1108,12 @@
     justify-items: center;
     gap: 4px;
     padding: 5px 1px;
-    flex: 1;
     color: var(--muted);
-    font-size: 0.69rem;
+    font-size: 0.75rem;
+    min-width: 0;
+    min-height: 44px;
+    align-content: center;
+    text-align: center;
     font-weight: 530;
   }
   .mobile-nav button svg {
@@ -1396,9 +1401,6 @@
   .pagination > span:first-child {
     flex-basis: 100%;
   }
-  .mobile-nav button {
-    font-size: 0.605rem;
-  }
   .category-icon {
     width: 32px;
     height: 32px;
@@ -1413,7 +1415,7 @@
 @media (max-width: 435px) {
   .metric-title {
     gap: 5px;
-    font-size: 0.7rem;
+    font-size: 0.75rem;
   }
   .metric {
     padding: 12px 10px;
@@ -1423,7 +1425,7 @@
     margin-right: -3px;
   }
   .metric > span {
-    font-size: 0.68rem;
+    font-size: 0.75rem;
   }
   .panel {
     border-radius: 14px;
@@ -1474,9 +1476,6 @@
   }
 }
 @media (max-width: 370px) {
-  .metric-title {
-    font-size: 0.69rem;
-  }
   .metric-icon {
     width: 23px;
     height: 23px;
@@ -1485,16 +1484,13 @@
     font-size: 1rem;
   }
   .mobile-nav button {
-    font-size: 0.55rem;
+    font-size: 0.6875rem;
   }
   .wrap {
     padding-inline: 9px;
   }
   .due-info .category-icon {
     display: none;
-  }
-  .metric > span {
-    font-size: 0.64rem;
   }
   .top .page-title h1 {
     font-size: 1.1rem !important;
@@ -1511,10 +1507,6 @@
   .due-row {
     gap: 4px 6px;
   }
-  .mobile-nav button:nth-child(2),
-  .mobile-nav button:nth-child(3) {
-    flex: 1.2;
-  }
 }
 
 @media (max-width: 370px) {
@@ -1524,11 +1516,8 @@
   .mobile-nav {
     padding-inline: 2px;
   }
-  .mobile-nav button:first-child {
-    flex: 1.1;
-  }
   .plot-hit span {
-    font-size: 0.58rem;
+    font-size: 0.75rem;
   }
 }
 @media (min-width: 901px) and (max-width: 1160px) {
@@ -1567,4 +1556,18 @@
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
+}
+
+.merchant-source {
+  color: var(--muted);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+.merchant-source summary {
+  width: fit-content;
+}
+
+.error-recovery-root {
+  width: min(500px, calc(100% - 32px));
+  margin: 10vh auto 0;
 }

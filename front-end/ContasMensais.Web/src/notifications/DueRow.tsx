@@ -1,52 +1,50 @@
-import { brl, dateLabel, type Category, type Entry } from '../finance'
+import { brl, dateLabel, type Category } from '../finance'
 import { CategoryIcon } from '../components/CategoryIcon'
-import { dueBadge } from './inbox'
+import { dueBadge, type AgendaPayment } from './inbox'
 
 export function DueRow({
-  entry,
+  payment,
   categories,
   today,
   readOnly,
-  inspect,
+  open,
   busy,
 }: {
-  entry: Entry
+  payment: AgendaPayment
   categories: Category[]
   today: string
   readOnly: boolean
-  inspect: (entry: Entry, quick?: boolean) => void
+  open: (quick?: boolean) => void
   busy?: boolean
 }) {
-  const cat = categories.find((c) => c.id === entry.categoryId)
-  const { tone, text } = dueBadge(entry.dueDate, today)
-  const action = entry.cardId ? 'Fatura' : readOnly ? 'Ver' : 'Pagar'
+  const { entry, invoice, dueDate, amountCents } = payment
+  const description = invoice ? 'Fatura · ' + payment.description : payment.description
+  const cat = categories.find((c) => c.id === entry?.categoryId)
+  const { tone, text } = dueBadge(dueDate, today)
+  const action = invoice ? 'Ver fatura' : readOnly ? 'Ver' : 'Pagar'
   return (
     <div className="due-row">
-      <button className="due-info" disabled={busy} onClick={() => inspect(entry)} title={entry.description}>
-        <CategoryIcon category={cat} card={!!entry.cardId} />
+      <button className="due-info" disabled={busy} onClick={() => open()} title={description}>
+        <CategoryIcon category={cat} card={invoice} />
         <span>
-          <strong>{entry.description}</strong>
+          <strong>{description}</strong>
           <small>
-            {cat?.name ?? 'Sem categoria'}
-            {entry.installmentCount ? ' · ' + entry.installment + '/' + entry.installmentCount : ''}
+            {invoice ? dateLabel(dueDate) : (cat?.name ?? 'Sem categoria')}
+            {entry?.installmentCount ? ' · ' + entry.installment + '/' + entry.installmentCount : ''}
           </small>
         </span>
       </button>
-      <time
-        dateTime={entry.dueDate}
-        title={'Vencimento em ' + dateLabel(entry.dueDate)}
-        className={'tag ' + tone}
-      >
+      <time dateTime={dueDate} title={'Vencimento em ' + dateLabel(dueDate)} className={'tag ' + tone}>
         {text}
       </time>
-      <strong>{brl(entry.amountCents)}</strong>
+      <strong>{brl(amountCents)}</strong>
       <button
         className="btn small"
         disabled={busy}
-        aria-label={action + ' · ' + entry.description + ' · ' + dateLabel(entry.dueDate)}
-        onClick={() => inspect(entry, !!entry.cardId || !readOnly)}
+        aria-label={action + ' · ' + payment.description + ' · ' + dateLabel(dueDate)}
+        onClick={() => open(!readOnly)}
       >
-        {action}
+        {invoice ? 'Fatura' : action}
       </button>
     </div>
   )
