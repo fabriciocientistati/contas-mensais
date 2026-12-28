@@ -36,7 +36,9 @@ public static partial class FinanceModule
 {
     internal const int ReceiptBytes = 5 * 1024 * 1024;
     internal const int ReceiptsPerEntry = 5;
-    private const long ReceiptSpaceBytes = 200L * 1024 * 1024;
+    private const long ReceiptSpaceBytes = 50L * 1024 * 1024;
+    // O volume do banco tem menos de 500 MB. Encher o disco pararia todo o aplicativo.
+    private const long ReceiptTotalBytes = 150L * 1024 * 1024;
     private sealed record ReceiptRemoval(Guid RequestId);
 
     private static void MapReceipts(RouteGroupBuilder group)
@@ -96,7 +98,8 @@ public static partial class FinanceModule
             var receipts = db.Set<EntryReceipt>().Where(x => x.OwnerId == owner);
             if (await receipts.CountAsync(x => x.EntryId == id) >= ReceiptsPerEntry)
                 return Conflict($"Cada lançamento aceita até {ReceiptsPerEntry} comprovantes.");
-            if (await receipts.SumAsync(x => (long)x.Size) + content.Length > ReceiptSpaceBytes)
+            if (await receipts.SumAsync(x => (long)x.Size) + content.Length > ReceiptSpaceBytes ||
+                await db.Set<EntryReceipt>().SumAsync(x => (long)x.Size) + content.Length > ReceiptTotalBytes)
                 return Conflict("O espaço para comprovantes acabou. Exclua arquivos antigos para continuar.");
             var receipt = new EntryReceipt
             {
