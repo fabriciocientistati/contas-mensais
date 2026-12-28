@@ -48,6 +48,9 @@ export function parseOfx(text: string): StatementItem[] {
     throw new Error(
       'Este OFX é de cartão de crédito. Use o extrato da conta, ou importe a fatura por foto ou PDF.',
     )
+  // Cada importação vale para uma única conta financeira.
+  if ((text.match(/<(CC)?STMTRS>/gi)?.length ?? 0) > 1)
+    throw new Error('Este arquivo reúne mais de uma conta ou cartão. Exporte o extrato de uma conta por vez.')
   const blocks = text.split(/<STMTTRN>/i).slice(1)
   if (!blocks.length) throw new Error('O extrato não tem movimentações.')
   if (blocks.length > statementLimit)

@@ -85,7 +85,7 @@ export default function StatementImport({
         previewId: preview.id,
         choices: chosen.map((row) =>
           choices[row.index] === create
-            ? { index: row.index, action: 'novo', categoryId: categories[row.index] || row.categoryId }
+            ? { index: row.index, action: 'novo', categoryId: (categories[row.index] ?? row.categoryId) || null }
             : { index: row.index, action: 'baixa', target: choices[row.index] },
         ),
       },

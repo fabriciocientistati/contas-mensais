@@ -136,7 +136,7 @@ describe('Novas telas', () => {
         id: 'previa',
         rows: [
           { ...base, index: 0, amountCents: -100, kind: 'despesa', description: 'PAGTO LUZ', status: 'novo', suggested: match.target, matches: [match] },
-          { ...base, index: 1, amountCents: -200, kind: 'despesa', description: 'PADARIA', status: 'novo' },
+          { ...base, index: 1, amountCents: -200, kind: 'despesa', description: 'PADARIA', status: 'novo', categoryId: 'c1' },
           { ...base, index: 2, amountCents: -300, kind: 'despesa', description: 'ANTIGA', status: 'registrado' },
           { ...base, index: 3, amountCents: -100, kind: 'despesa', description: 'OUTRA', status: 'novo', matches: [match] },
         ],
@@ -163,6 +163,12 @@ describe('Novas telas', () => {
     expect([...taken].map((o) => o.disabled)).toEqual([false, true])
     act(() => button('Lançar todas como novas').click())
     expect(text()).toContain('Confirmar 1 baixa e 1 nova')
+    const category = container.querySelector<HTMLSelectElement>('[aria-label="Categoria de PADARIA"]')!
+    expect(category.value).toBe('c1')
+    act(() => {
+      category.value = ''
+      category.dispatchEvent(new Event('change', { bubbles: true }))
+    })
     await submit()
     expect(post).toHaveBeenLastCalledWith(
       '/importacao/extrato/confirmar',

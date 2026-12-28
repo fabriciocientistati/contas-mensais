@@ -53,6 +53,12 @@ public sealed class StatementTests
             requestId = Guid.NewGuid(), fromWalletId = walletId, toWalletId = savings, amountCents = 20_000, date = "2025-03-05"
         });
 
+        await Post(client, "/lancamentos", new
+        {
+            requestId = Guid.NewGuid(), kind = "despesa", description = "Padaria", amountCents = 900,
+            dueDate = "2025-08-01", categoryId, fromDocument = true, rememberCategory = true
+        });
+
         object[] items =
         [
             Item("1", "2025-03-11", -15_000, "PAGTO ENERGIA SA"), Item("2", "2025-03-15", -10_000, "PAGAMENTO CARTAO"),
@@ -87,6 +93,10 @@ public sealed class StatementTests
         var result = await Post(client, Route + "confirmar", command);
         Assert.Equal((2, 3), (result.GetProperty("settled").GetInt32(), result.GetProperty("created").GetInt32()));
         await Post(client, Route + "confirmar", command);
+        // A regra sugere a categoria, mas quem escolhe Outros na tela é respeitado.
+        Assert.Equal(categoryId, rows[5].GetProperty("categoryId").GetGuid());
+        var bakery = (await client.GetFromJsonAsync<JsonElement>("/lancamentos?ano=2025&mes=3&q=padaria")).GetProperty("items");
+        Assert.Equal(1, bakery.EnumerateArray().Count(x => x.GetProperty("categoryId").GetGuid() == categoryId));
         // 200.000 iniciais - 15.000 - 10.000 + 250.000 - 8.400. A transferência não muda o total.
         Assert.Equal(416_600, await Balance(client));
         Assert.Equal("2025-03-11", (await client.GetFromJsonAsync<JsonElement>($"/lancamentos/{energy}")).GetProperty("paidDate").GetString());

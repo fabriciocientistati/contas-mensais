@@ -54,6 +54,8 @@ describe('Extrato OFX', () => {
     const purchase = row({ DTPOSTED: '20270105', TRNAMT: '-10.00', MEMO: 'Loja' })
     expect(() => parseOfx(file(purchase, 'CCSTMTRS'))).toThrow('cartão de crédito')
     expect(() => parseOfx(file(row({ DTPOSTED: '20270231', TRNAMT: '1.00' })))).toThrow('data ou o valor')
+    expect(() => parseOfx(file(purchase) + file(purchase, 'CCSTMTRS'))).toThrow('mais de uma conta')
+    expect(() => parseOfx(file(purchase) + file(purchase))).toThrow('mais de uma conta')
     expect(() => parseOfx('data;tipo')).toThrow('não é um extrato')
     expect(() => parseOfx(file(''))).toThrow('não tem movimentações')
   })

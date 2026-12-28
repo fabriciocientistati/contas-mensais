@@ -162,7 +162,8 @@ public static partial class PlanningModule
                 .Select(x => x.CategoryId!.Value).Distinct().ToArray();
             if (await db.Set<Category>().CountAsync(x => x.OwnerId == owner && requested.Contains(x.Id)) != requested.Length)
                 return Missing();
-            Guid? fallback = choices.Any(x => x.Action == "novo" && (x.CategoryId ?? rows[x.Index].CategoryId) == null)
+            // A tela envia a categoria exibida. Vazio é uma escolha explícita por Outros, não a sugestão.
+            Guid? fallback = choices.Any(x => x.Action == "novo" && x.CategoryId == null)
                 ? (await CategoryLearning.Other(db, owner)).Id : null;
             var (settled, created) = (0, 0);
             foreach (var choice in choices)
@@ -174,7 +175,7 @@ public static partial class PlanningModule
                     {
                         OwnerId = owner, Kind = row.Kind, Description = row.Description, AmountCents = Math.Abs(row.AmountCents),
                         DueDate = row.Date, WalletId = request.WalletId, ExternalKey = keys[choice.Index],
-                        CategoryId = choice.CategoryId ?? row.CategoryId ?? fallback
+                        CategoryId = choice.CategoryId ?? fallback
                     };
                     db.Add(entry);
                     FinanceModule.Record(db, entry, actor, "importação", today);
