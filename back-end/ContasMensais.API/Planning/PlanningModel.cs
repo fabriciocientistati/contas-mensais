@@ -72,6 +72,7 @@ public static partial class PlanningModule
         var goal = model.Entity<Goal>().ToTable("Goals");
         goal.HasOne<FinancialSpace>().WithMany().HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.Restrict);
         goal.Property(x => x.Version).IsConcurrencyToken();
+        GoalAccount.Configure(model);
 
         var reminder = model.Entity<ReminderPreference>().ToTable("ReminderPreferences");
         reminder.HasIndex(x => new { x.OwnerId, x.UserId }).IsUnique();

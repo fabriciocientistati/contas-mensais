@@ -1,0 +1,53 @@
+.purchase-answer {
+  margin-top: 18px;
+}
+.purchase-answer > .muted {
+  margin: 14px 0 0;
+}
+.purchase-answer .forecast-days :is(th, td) {
+  padding-inline: 5px;
+}
+.purchase-verdict {
+  display: flex;
+  gap: 11px;
+  padding: 14px;
+  border-radius: 11px;
+  background: var(--soft);
+  line-height: 1.5;
+}
+.purchase-verdict svg {
+  flex: none;
+  width: 21px;
+  height: 21px;
+  margin-top: 1px;
+  color: var(--accent);
+}
+.purchase-verdict.warn svg {
+  color: light-dark(#a76510, #e9a94f);
+}
+.purchase-verdict.bad :is(svg, strong) {
+  color: var(--red);
+}
+.purchase-verdict p {
+  margin: 4px 0 0;
+  font-size: 0.87rem;
+}
+.forecast-days .purchase-before {
+  display: block;
+  color: var(--muted);
+  font-weight: 450;
+}
+.purchase-open {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+}
+.purchase-open h2,
+.purchase-open p {
+  margin: 0;
+}
+.purchase-answer > .notice {
+  margin-top: 14px;
+}

@@ -13,20 +13,14 @@ import {
 import api from '../services/api'
 import { Loading, Modal } from '../ui'
 import CopyBudgets from './CopyBudgets'
+import PurchaseCheck from './PurchaseCheck'
+import { reserveTotal } from './purchase-verdict'
+import { goalPace, goalProgress, type Goal } from './goal-progress'
 import SpendingDetail from './SpendingDetail'
 import { RecurringPanel } from './RecurringCharges'
 import { useSubmission } from './useSubmission'
 import './planning.css'
 
-type Goal = {
-  id: string
-  name: string
-  kind: 'reserva' | 'divida'
-  targetCents: number
-  currentCents: number
-  version: number
-  dueDate: string | null
-}
 type Plan = { budgets: Budget[]; previous: Budget[]; goals: Goal[] }
 type Editor = { type: 'budget'; budget?: Budget } | { type: 'goal'; goal?: Goal }
 
@@ -81,6 +75,9 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
   const [editor, setEditor] = useState<Editor>()
   const [copying, setCopying] = useState(false)
   const [removing, setRemoving] = useState(false)
+  const [checking, setChecking] = useState(false)
+  const [goalKind, setGoalKind] = useState<Goal['kind']>('reserva')
+  const [goalWallet, setGoalWallet] = useState('')
   const [detail, setDetail] = useState<{ id: string; name: string }>()
   const { pending, error, setError, save } = useSubmission(() => {
     setEditor(undefined)
@@ -116,6 +113,10 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
   function open(next: Editor) {
     setError('')
     setRemoving(false)
+    if (next.type === 'goal') {
+      setGoalKind(next.goal?.kind ?? 'reserva')
+      setGoalWallet(next.goal?.walletId ?? '')
+    }
     setEditor(next)
   }
   function removeBudget(budget: Budget) {
@@ -149,7 +150,11 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
       )
     } else {
       const targetCents = moneyToCents(field('target'))
-      const currentCents = moneyToCents(field('current') || '0')
+      const wallet = goalKind === 'reserva' ? summary.wallets.find((w) => w.id === goalWallet) : undefined
+      // Guarda uma cópia do saldo, usada se a conta for desligada da meta.
+      const currentCents = wallet
+        ? Math.min(Math.max(0, wallet.balanceCents), targetCents)
+        : moneyToCents(field('current') || '0')
       if (!(targetCents > 0 && currentCents >= 0 && currentCents <= targetCents))
         return setError('O objetivo deve ser positivo e o progresso deve ficar entre zero e o objetivo.')
       const goal = editor.goal
@@ -157,10 +162,11 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
         goal ? '/metas/' + goal.id : '/metas',
         {
           name: field('name'),
-          kind: goal?.kind ?? field('kind'),
+          kind: goalKind,
           targetCents,
           currentCents,
           dueDate: field('due') || null,
+          walletId: wallet?.id ?? null,
           version: goal?.version ?? 0,
         },
         'Meta salva.',
@@ -184,6 +190,8 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
   const categories = summary.categories.filter((c) => !budgets.some((b) => b.categoryId === c.id))
   const budget = editor?.type === 'budget' ? editor.budget : undefined
   const goal = editor?.type === 'goal' ? editor.goal : undefined
+  const freeWallets = (summary.wallets ?? []).filter((w) => !goals.some((g) => g.walletId === w.id && g.id !== goal?.id))
+  const followsWallet = goalKind === 'reserva' && freeWallets.some((w) => w.id === goalWallet)
   const title =
     editor?.type === 'budget'
       ? budget
@@ -195,6 +203,15 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
 
   return (
     <div className="p-grid">
+      <section className="panel p-wide purchase-open">
+        <div>
+          <h2>Posso comprar?</h2>
+          <p className="caption">Simule o efeito no saldo e no orçamento.</p>
+        </div>
+        <button className="btn" onClick={() => setChecking(true)}>
+          Simular
+        </button>
+      </section>
       <section className="panel">
         <div className="panel-head">
           <h2 className="p-heading">
@@ -274,35 +291,42 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
         </div>
         <div className="panel-body">
           <p className="muted">
-            Atualize o progresso manualmente. Acompanhar uma meta não altera o saldo das contas.
+            Ligue uma reserva a uma conta para o progresso seguir o saldo. A meta não movimenta dinheiro.
           </p>
           {!goals.length && (
             <div className="empty">Crie uma meta para formar uma reserva ou quitar uma dívida.</div>
           )}
-          {goals.map((item) => (
-            <article className="p-item" key={item.id}>
-              <div className="p-line">
-                <h3>{item.name}</h3>
-                {!readOnly && (
-                  <button
-                    className="icon-btn"
-                    aria-label={'Atualizar meta ' + item.name}
-                    onClick={() => open({ type: 'goal', goal: item })}
-                  >
-                    <Pencil />
-                  </button>
+          {goals.map((item) => {
+            const { wallet, currentCents } = goalProgress(item, summary.wallets ?? [])
+            const pace = goalPace(item, currentCents, summary.today)
+            return (
+              <article className="p-item" key={item.id}>
+                <div className="p-line">
+                  <h3>{item.name}</h3>
+                  {!readOnly && (
+                    <button
+                      className="icon-btn"
+                      aria-label={'Atualizar meta ' + item.name}
+                      onClick={() => open({ type: 'goal', goal: item })}
+                    >
+                      <Pencil />
+                    </button>
+                  )}
+                </div>
+                <span className="muted">
+                  {item.kind === 'reserva' ? 'Reserva' : 'Quitação de dívida'}
+                  {item.dueDate && ' · até ' + dateLabel(item.dueDate)}
+                </span>
+                <Progress title={item.name} current={currentCents} target={item.targetCents} />
+                {currentCents < item.targetCents && (
+                  <span className="muted">
+                    Faltam {brl(item.targetCents - currentCents)}. {pace}
+                  </span>
                 )}
-              </div>
-              <span className="muted">
-                {item.kind === 'reserva' ? 'Reserva' : 'Quitação de dívida'}
-                {item.dueDate && ' · até ' + dateLabel(item.dueDate)}
-              </span>
-              <Progress title={item.name} current={item.currentCents} target={item.targetCents} />
-              {item.currentCents < item.targetCents && (
-                <span className="muted">Faltam {brl(item.targetCents - item.currentCents)}</span>
-              )}
-            </article>
-          ))}
+                {wallet && <div className="muted">Acompanha o saldo de {wallet.name}</div>}
+              </article>
+            )
+          })}
         </div>
       </section>
       <RecurringPanel summary={summary} />
@@ -327,6 +351,13 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
           ))}
         </div>
       </section>
+      {checking && (
+        <PurchaseCheck
+          categories={summary.categories}
+          reserveCents={reserveTotal(summary.wallets ?? [], goals)}
+          onClose={() => setChecking(false)}
+        />
+      )}
       {detail && (
         <SpendingDetail
           categoryId={detail.id}
@@ -392,7 +423,12 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
                   </label>
                   <label className="field">
                     Tipo
-                    <select name="kind" disabled={!!goal} defaultValue={goal?.kind}>
+                    <select
+                      name="kind"
+                      disabled={!!goal}
+                      value={goalKind}
+                      onChange={(e) => setGoalKind(e.target.value as Goal['kind'])}
+                    >
                       <option value="reserva">Reserva</option>
                       <option value="divida">Quitação de dívida</option>
                     </select>
@@ -411,15 +447,30 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
                       defaultValue={goal && moneyText(goal.targetCents)}
                     />
                   </label>
-                  <label className="field">
-                    Já reservado ou pago (R$)
-                    <input
-                      name="current"
-                      inputMode="decimal"
-                      placeholder="0,00"
-                      defaultValue={goal && moneyText(goal.currentCents)}
-                    />
-                  </label>
+                  {goalKind === 'reserva' && freeWallets.length > 0 && (
+                    <label className="field">
+                      Progresso
+                      <select name="wallet" value={goalWallet} onChange={(e) => setGoalWallet(e.target.value)}>
+                        <option value="">Eu informo o valor</option>
+                        {freeWallets.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            Saldo de {w.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {!followsWallet && (
+                    <label className="field">
+                      Já reservado ou pago (R$)
+                      <input
+                        name="current"
+                        inputMode="decimal"
+                        placeholder="0,00"
+                        defaultValue={goal && moneyText(goal.currentCents)}
+                      />
+                    </label>
+                  )}
                 </>
               )}
             </div>

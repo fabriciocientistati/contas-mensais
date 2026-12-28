@@ -1,3 +1,6 @@
+using ContasMensais.API.DbContext;
+using Microsoft.EntityFrameworkCore;
+
 namespace ContasMensais.API.Finance;
 
 public sealed record PendingDay(DateOnly Date, long IncomeCents, long ExpenseCents);
@@ -41,4 +44,26 @@ public sealed record DailyForecast(DateOnly From, long OpeningCents, long Lowest
         return new(from, opening, lowest, lowestDate, negative,
             late.Sum(p => p.IncomeCents), late.Sum(p => p.ExpenseCents), days);
     }
+}
+
+public static partial class FinanceModule
+{
+    /// <summary>Total em aberto por vencimento, antes da data informada.</summary>
+    internal static async Task<List<PendingDay>> PendingUntil(AppDbContext db, Guid owner, DateOnly end, CancellationToken ct)
+    {
+        var days = await Entries(db, owner).AsNoTracking().Where(e => !e.Cancelled && e.PaidDate == null && e.DueDate < end)
+            .GroupBy(e => e.DueDate).Select(g => new
+            {
+                Date = g.Key,
+                Income = g.Sum(e => e.Kind == "receita" ? e.AmountCents : 0L),
+                Expense = g.Sum(e => e.Kind == "despesa" ? e.AmountCents : 0L)
+            }).ToListAsync(ct);
+        return days.Select(d => new PendingDay(d.Date, d.Income, d.Expense)).ToList();
+    }
+
+    /// <summary>Saldo consolidado. Os dois lados de uma transferência se anulam.</summary>
+    internal static async Task<long> BalanceAt(AppDbContext db, Guid owner, DateOnly date, CancellationToken ct) =>
+        await db.Set<Wallet>().Where(w => w.OwnerId == owner && w.OpeningDate <= date).SumAsync(w => w.OpeningCents, ct)
+        + await db.Set<EntryEvent>().Where(m => m.OwnerId == owner && m.WalletId != null && m.Date <= date)
+            .SumAsync(m => m.DeltaCents, ct);
 }

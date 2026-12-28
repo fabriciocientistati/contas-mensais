@@ -134,9 +134,9 @@ export default function NoticeSettings({ readOnly, summary, refresh }: ViewProps
         </div>
         <div className="panel-body">
           <div className="p-line p-item">
-            <span>Prazos de vencimento, alertas no app e notificações no celular</span>
+            <span>Vencimentos, limites, aumentos e saldo negativo no celular</span>
             <button className="btn small" onClick={() => setEditor('schedule')}>
-              Configurar prazos e celular
+              Configurar avisos e celular
             </button>
           </div>
           <div className="p-line p-item">

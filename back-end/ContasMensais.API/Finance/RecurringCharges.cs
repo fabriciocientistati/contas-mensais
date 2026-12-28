@@ -19,7 +19,7 @@ public static class RecurringCharges
     private static int MonthOf(DateOnly date) => date.Year * 12 + date.Month;
     private static bool Same(long a, long b) => Math.Abs(a - b) <= Math.Max(a, b) / 100;
 
-    private static string Key(string description) => string.Join(' ',
+    internal static string Key(string description) => string.Join(' ',
         CategoryLearning.MerchantKey(FinanceModule.MerchantName(description)).Split(' ')
             .Where(part => part.Length > 0 && !part.All(char.IsAsciiDigit)));
 
@@ -77,18 +77,21 @@ public static class RecurringCharges
 
 public static partial class FinanceModule
 {
-    private static async Task<IResult> ListRecurringCharges(HttpContext ctx, AppDbContext db)
+    private static async Task<IResult> ListRecurringCharges(HttpContext ctx, AppDbContext db) =>
+        Results.Ok(await RecurringChargesOf(db, FinanceAccess.Owner(ctx), Today(ctx), ctx.RequestAborted));
+
+    internal static async Task<List<RecurringCharge>> RecurringChargesOf(AppDbContext db, Guid owner, DateOnly today,
+        CancellationToken ct)
     {
-        var today = Today(ctx);
         var month = new DateOnly(today.Year, today.Month, 1);
         var from = month.AddMonths(-12);
         var until = month.AddMonths(2);
-        var charges = await Entries(db, FinanceAccess.Owner(ctx)).AsNoTracking()
+        var charges = await Entries(db, owner).AsNoTracking()
             .Where(e => !e.Cancelled && e.Kind == "despesa" && e.DueDate >= from && e.DueDate < until &&
                 (e.InstallmentCount == null || e.InstallmentCount == 1))
             .Select(e => new Charge(e.Description, e.AmountCents, e.DueDate, e.CategoryId, e.CardId != null,
                 e.SeriesKind == "recorrente"))
-            .ToListAsync(ctx.RequestAborted);
-        return Results.Ok(RecurringCharges.Detect(charges, today));
+            .ToListAsync(ct);
+        return RecurringCharges.Detect(charges, today);
     }
 }
