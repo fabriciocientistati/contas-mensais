@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using ContasMensais.API.Authorization;
 using ContasMensais.API.DbContext;
 using ContasMensais.API.Finance;
@@ -13,6 +14,7 @@ public static partial class PlanningModule
         group.MapPut("/orcamentos", SaveBudget);
         group.MapPost("/orcamentos/copiar", CopyBudgets);
         group.MapPost("/orcamentos/excluir", RemoveBudget);
+        group.MapGet("/planejamento/simular-compra", CheckPurchase);
         group.MapGet("/metas", Goals);
         group.MapPost("/metas", CreateGoal);
         group.MapPut("/metas/{id:guid}", UpdateGoal);
@@ -51,7 +53,8 @@ public static partial class PlanningModule
     private record RemoveBudgetRequest(Guid RequestId, int Year, int Month, Guid CategoryId, int Version);
     private record CopyBudgetsRequest(Guid RequestId, int Year, int Month, Guid[]? CategoryIds);
     private record GoalRequest(Guid RequestId, string Name, string Kind, long TargetCents, long CurrentCents,
-        DateOnly? DueDate, int Version = 0);
+        DateOnly? DueDate, int Version = 0,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? WalletId = null);
     private record ReminderRequest(Guid RequestId, bool Enabled, int DaysBefore, int Version);
 
     private static async Task<IResult> Budgets(HttpContext ctx, AppDbContext db, int ano, int mes)
@@ -138,7 +141,8 @@ public static partial class PlanningModule
         return Results.Ok(await db.Set<Goal>().AsNoTracking().Where(x => x.OwnerId == owner)
             .OrderBy(x => x.Name).Select(x => new
             {
-                x.Id, x.Name, x.Kind, x.TargetCents, x.CurrentCents, x.DueDate, x.Version
+                x.Id, x.Name, x.Kind, x.TargetCents, x.CurrentCents, x.DueDate, x.Version,
+                WalletId = db.Set<GoalAccount>().Where(l => l.GoalId == x.Id).Select(l => (Guid?)l.WalletId).FirstOrDefault()
             }).ToListAsync());
     }
 
@@ -166,6 +170,7 @@ public static partial class PlanningModule
             }
             else db.Add(goal);
 
+            if (await GoalAccount.Link(db, goal, request.WalletId) is { } refused) return refused;
             // Progresso é uma anotação de planejamento. O dinheiro já está no saldo das carteiras.
             goal.Name = request.Name.Trim();
             goal.CurrentCents = request.CurrentCents;

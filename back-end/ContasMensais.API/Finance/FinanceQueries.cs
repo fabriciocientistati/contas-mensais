@@ -241,16 +241,8 @@ public static partial class FinanceModule
             : balanceCents + (income?.ThroughEnd ?? 0L) - (expense?.ThroughEnd ?? 0L);
         DailyForecast? forecast = null;
         if (end > today)
-        {
-            var pendingDays = await open.Where(e => e.DueDate < end).GroupBy(e => e.DueDate).Select(g => new
-            {
-                Date = g.Key,
-                Income = g.Sum(e => e.Kind == "receita" ? e.AmountCents : 0L),
-                Expense = g.Sum(e => e.Kind == "despesa" ? e.AmountCents : 0L)
-            }).ToListAsync();
             forecast = DailyForecast.Build(balanceCents, today, start,
-                pendingDays.Select(d => new PendingDay(d.Date, d.Income, d.Expense)).ToList());
-        }
+                await PendingUntil(db, owner, end, ctx.RequestAborted));
         var categories = await db.Set<Category>().AsNoTracking().Where(c => c.OwnerId == owner)
             .OrderBy(c => c.Name).ToListAsync();
         var averageStart = start.AddMonths(-3);

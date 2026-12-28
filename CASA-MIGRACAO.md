@@ -13,6 +13,11 @@ Para os comprovantes, gere o incremento com
 `dotnet <DLL da API> --schema postgresql comprovantes`. Ele cria somente `EntryReceipts`, com o
 conteúdo dos arquivos no próprio banco. Aplique antes de publicar a API: sem a tabela, `/health`
 responde 503 e a nova versão não deve receber tráfego. Os arquivos passam a fazer parte do backup do banco.
+Para os avisos de limite, aumento e saldo negativo, gere o incremento com
+`dotnet <DLL da API> --schema postgresql alertas`. Ele cria somente `AlertDeliveries`, que registra o que já foi
+avisado. Também é obrigatório antes de publicar a API.
+Para ligar metas a contas, gere o incremento com `dotnet <DLL da API> --schema postgresql metas`. Ele cria
+somente `GoalAccounts` e também é obrigatório antes de publicar a API.
 Valide o incremento em uma cópia antes de publicar a API.
 
 ## Como compartilhar
@@ -32,7 +37,7 @@ O dia de vencimento é determinado pelo fuso do titular do espaço. Suspender o 
 - **Vencimentos** mostra as despesas em aberto de todos os meses, por ordem de vencimento. Selecione um resumo para filtrar. **Pagar** abre uma confirmação de conta e data. Registra a baixa no aplicativo, sem movimentar dinheiro no banco. **Fatura** abre o cartão no mês da parcela. Se outro participante já pagou, o saldo não é descontado duas vezes.
 - **Atividades** inclui cadastros, importações, pagamentos, estornos, alterações e cancelamentos de despesas feitos após a atualização. Uma série ou uma fatura pode aparecer em grupo com o total, e o detalhe abre o primeiro lançamento do grupo. As ações próprias aparecem como lidas. Abrir a central não marca tudo como lido.
 - Em **Meus avisos**, configure de 0 a 30 dias de antecedência e os tipos de atividade que deseja contar. As preferências e leituras são independentes para cada pessoa em cada espaço. A lista de pendências de Planejamento é compartilhada e tem configuração própria.
-- Com o aplicativo aberto e visível, o navegador consulta os contadores a cada 15 segundos e ao retomar o foco. Ao voltar, consulte o histórico para ver o que aconteceu durante sua ausência. Esta versão não envia notificações do sistema com o aplicativo fechado.
+- Com o aplicativo aberto e visível, o navegador consulta os contadores a cada 15 segundos e ao retomar o foco. Ao voltar, consulte o histórico para ver o que aconteceu durante sua ausência. Com o aplicativo fechado, só chegam as notificações dos aparelhos ativados em **Configurações → Avisos**.
 
 ## Qual script usar
 
