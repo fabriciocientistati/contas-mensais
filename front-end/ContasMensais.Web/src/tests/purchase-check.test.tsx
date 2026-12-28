@@ -15,8 +15,17 @@ const month = (number: number, before: number, after: number, hasIncome = true) 
   lowestBeforeCents: before,
   lowestCents: after,
   lowestDate: `2027-0${number}-10`,
-  negativeDate: after < 0 ? `2027-0${number}-10` : null,
   hasIncome,
+  effect:
+    before === after
+      ? null
+      : {
+          date: `2027-0${number}-10`,
+          cents: after,
+          beforeCents: before,
+          shortDate: after < 0 && before >= 0 ? `2027-0${number}-10` : null,
+          worsens: before < 0,
+        },
 })
 const result = (over: Partial<PurchaseResult> = {}): PurchaseResult => ({
   firstDate: '2027-01-10',
@@ -45,6 +54,16 @@ describe('Resposta da simulação', () => {
 
     const bad = purchaseVerdict(result({ months: [month(1, 50000, 40000), month(2, 5000, -100)] }), 30000)
     expect(bad).toMatchObject({ tone: 'bad', reasons: ['O saldo ficaria negativo em 10/02/2027.'] })
+  })
+
+  it('percebe uma falta nova em outro dia de um mês que já começa negativo', () => {
+    const hidden = {
+      ...month(1, -10000, -10000),
+      effect: { date: '2027-01-05', cents: -5000, beforeCents: 190000, shortDate: '2027-01-05', worsens: false },
+    }
+    const verdict = purchaseVerdict(result({ months: [hidden] }), 195000)
+    expect(verdict.tone).toBe('bad')
+    expect(verdict.reasons).toContain('O saldo ficaria negativo em 05/01/2027.')
   })
 
   it('não culpa a compra por um saldo que já ficaria negativo e confere o cartão', () => {

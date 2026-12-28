@@ -13,6 +13,21 @@ namespace ContasMensais.API.Tests;
 public sealed class PurchaseCheckTests
 {
     [Fact]
+    public void FaltaNovaAparecePorDiaMesmoComOMesJaNegativo()
+    {
+        static DateOnly Day(int day) => new(2027, 1, day);
+        List<PendingDay> known = [new(Day(2), 200_000, 0), new(Day(10), 100_000, 0)];
+        var before = DailyForecast.Build(-10_000, Day(1), Day(1), known);
+        PlanningModule.PurchaseEffect? Effect(int day, long cents) => PlanningModule.EffectOf(before,
+            DailyForecast.Build(-10_000, Day(1), Day(1), [.. known, new(Day(day), 0, cents)]), Day(day), new(2027, 2, 1));
+        // O menor saldo do mês é -100,00 nos dois casos, mas a compra deixa o dia 5 negativo.
+        Assert.Equal(new(Day(5), -5_000, 190_000, Day(5), false), Effect(5, 195_000));
+        Assert.Equal(new(Day(5), 90_000, 190_000, null, false), Effect(5, 100_000));
+        Assert.True(Effect(1, 1_000)!.Worsens);
+        Assert.Null(PlanningModule.EffectOf(before, before, new(2027, 2, 1), new(2027, 2, 1)));
+    }
+
+    [Fact]
     public async Task SimulaParcelasNoSaldoNoOrcamentoENoCartaoSemGravar()
     {
         await using var api = new ApiPrivadaFactory();
@@ -57,8 +72,9 @@ public sealed class PurchaseCheckTests
         Assert.Equal([20_001L, 20_000L, 20_000L], months.Select(m => m.GetProperty("installmentCents").GetInt64()));
         Assert.Equal((100_000, 79_999), (Value(0, "lowestBeforeCents"), Value(0, "lowestCents")));
         Assert.Equal((40_000, -20_001), (Value(2, "lowestBeforeCents"), Value(2, "lowestCents")));
-        Assert.Equal(JsonValueKind.Null, months[1].GetProperty("negativeDate").ValueKind);
-        Assert.Equal(JsonValueKind.String, months[2].GetProperty("negativeDate").ValueKind);
+        Assert.Equal(JsonValueKind.Null, months[1].GetProperty("effect").GetProperty("shortDate").ValueKind);
+        Assert.Equal(JsonValueKind.String, months[2].GetProperty("effect").GetProperty("shortDate").ValueKind);
+        Assert.False(months[2].GetProperty("effect").GetProperty("worsens").GetBoolean());
         Assert.False(months[2].GetProperty("hasIncome").GetBoolean());
         var budget = Assert.Single(cash.GetProperty("budgets").EnumerateArray());
         Assert.Equal(20_001, budget.GetProperty("afterCents").GetInt64());

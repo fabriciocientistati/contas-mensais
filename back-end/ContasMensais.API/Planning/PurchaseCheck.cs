@@ -10,8 +10,28 @@ public static partial class PlanningModule
     private const int CheckMonths = 12;
 
     private sealed record CheckedMonth(int Year, int Month, long InstallmentCents, long LowestBeforeCents, long LowestCents,
-        DateOnly LowestDate, DateOnly? NegativeDate, bool HasIncome);
+        DateOnly LowestDate, bool HasIncome, PurchaseEffect? Effect);
     private sealed record CheckedBudget(int Year, int Month, long LimitCents, long SpentCents, long AfterCents);
+
+    /// <param name="Date">Dia de menor saldo depois da primeira parcela, com o saldo desse dia com e sem a compra.</param>
+    /// <param name="ShortDate">Primeiro dia que ficaria negativo somente por causa da compra.</param>
+    /// <param name="Worsens">Verdadeiro quando a compra aumenta uma falta que já existia.</param>
+    internal sealed record PurchaseEffect(DateOnly Date, long Cents, long BeforeCents, DateOnly? ShortDate, bool Worsens);
+
+    // Compara cada dia. O menor saldo do mês pode ser anterior à compra e esconder uma falta nova.
+    internal static PurchaseEffect? EffectOf(DailyForecast before, DailyForecast after, DateOnly first, DateOnly end)
+    {
+        if (first >= end) return null;
+        var start = first > after.From ? first : after.From;
+        static long At(DailyForecast forecast, DateOnly date) =>
+            forecast.Days.LastOrDefault(d => d.Date <= date)?.BalanceCents ?? forecast.OpeningCents;
+        var days = after.Days.Select(d => d.Date).Where(d => d > start).Prepend(start)
+            .Select(d => (Date: d, Before: At(before, d), After: At(after, d))).ToList();
+        var lowest = days.MinBy(d => d.After);
+        return new(lowest.Date, lowest.After, lowest.Before,
+            days.Where(d => d.After < 0 && d.Before >= 0).Select(d => (DateOnly?)d.Date).FirstOrDefault(),
+            days.Any(d => d.Before < 0));
+    }
 
     /// <summary>Mostra o efeito de uma compra feita hoje no saldo previsto e no orçamento. Não grava nada.</summary>
     private static async Task<IResult> CheckPurchase(HttpContext ctx, AppDbContext db, long valor, int parcelas = 1,
@@ -49,9 +69,10 @@ public static partial class PlanningModule
             var after = DailyForecast.Build(balance, today, month, [.. known, .. installments.Where(p => p.Date < end)]);
             months.Add(new(month.Year, month.Month,
                 installments.Where(p => p.Date >= month && p.Date < end).Sum(p => p.ExpenseCents),
-                before.LowestCents, after.LowestCents, after.LowestDate, after.NegativeDate,
+                before.LowestCents, after.LowestCents, after.LowestDate,
                 // No mês atual, a receita pode já ter entrado no saldo.
-                i == 0 || known.Any(p => p.Date >= month && p.IncomeCents > 0)));
+                i == 0 || known.Any(p => p.Date >= month && p.IncomeCents > 0),
+                EffectOf(before, after, installments[0].Date, end)));
         }
 
         var budgets = new List<CheckedBudget>();
