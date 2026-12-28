@@ -1,0 +1,73 @@
+.receipts {
+  margin: 16px 0;
+  padding: 14px 0;
+  border-block: 1px solid var(--line);
+}
+.receipts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+/* O estilo geral dos campos anularia o atributo hidden. */
+.receipts input[hidden] {
+  display: none !important;
+}
+.receipts h4,
+.receipts ul,
+.receipts p {
+  margin: 0;
+}
+.receipts > .muted,
+.receipts > .error-text {
+  margin-top: 8px;
+}
+.receipts ul {
+  padding: 0;
+  list-style: none;
+}
+.receipts li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.receipt-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 46px;
+  text-align: left;
+  font-size: 0.86rem;
+}
+.receipt-open svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--accent);
+}
+.receipt-open span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.receipt-open small {
+  display: block;
+  color: var(--muted);
+}
+.receipt-open:hover span {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.receipts .icon-btn {
+  width: 44px;
+  height: 44px;
+}
+.receipt-image {
+  display: block;
+  max-width: 100%;
+  max-height: 65vh;
+  margin: 0 auto;
+  border-radius: 8px;
+}

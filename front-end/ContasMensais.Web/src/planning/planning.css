@@ -262,6 +262,27 @@
   height: 18px;
   accent-color: var(--accent);
 }
+.p-copy-open {
+  margin-top: 16px;
+}
+.p-copy .p-check {
+  min-height: 46px;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+}
+.p-copy .p-check > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.p-copy strong,
+.p-copy-total strong {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.p-copy-total {
+  margin: 14px 0 0;
+}
 @media (max-width: 920px) {
   .p-grid {
     grid-template-columns: minmax(0, 1fr);

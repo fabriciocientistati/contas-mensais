@@ -1,0 +1,99 @@
+.recurring-total {
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+.recurring-total strong {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.recurring-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.recurring-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.recurring-list li > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.recurring-list b,
+.recurring-list small {
+  display: block;
+}
+.recurring-list small {
+  margin-top: 3px;
+  color: var(--muted);
+}
+.recurring-value {
+  display: grid;
+  flex: none;
+  justify-items: end;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.recurring-value .tag {
+  gap: 4px;
+  justify-self: end;
+  text-align: right;
+}
+.recurring-value svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+.increase-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px var(--pad);
+}
+.increase-alert > svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  color: light-dark(#96560c, var(--amber-ink));
+}
+.increase-alert > div {
+  flex: 1;
+  min-width: 0;
+}
+.increase-alert p {
+  margin: 0 0 4px;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.increase-alert .link {
+  min-height: 28px;
+}
+.spending-trend {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 var(--pad) var(--pad);
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: var(--soft);
+  text-align: left;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+.spending-trend svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  color: light-dark(#96560c, var(--amber-ink));
+}
+.category-key.expanded small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+}

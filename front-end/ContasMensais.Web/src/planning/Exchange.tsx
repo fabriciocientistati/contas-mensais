@@ -1,12 +1,14 @@
 import { useState, type FormEvent } from 'react'
-import { Download, Ellipsis, FileScan, FileText, Repeat2, Upload } from 'lucide-react'
+import { Download, Ellipsis, FileScan, FileText, Landmark, Repeat2, Upload } from 'lucide-react'
 import { brl, dateLabel, errorMessage, ym, type ViewProps } from '../finance'
 import api from '../services/api'
 import { Modal } from '../ui'
+import { download } from '../utils/download'
 import { notify } from '../utils/notify'
 import { useSubmission } from './useSubmission'
 import { isPicPayCsv, readPicPayCsv, type PicPaySource } from '../documents/picpay'
 import { DocumentImport, PicPayImport } from '../documents/DocumentImport'
+import StatementImport from '../documents/StatementImport'
 import './planning.css'
 
 type Row = {
@@ -29,17 +31,6 @@ type Preview = {
   walletId: string | null
 }
 
-function download(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  window.setTimeout(() => URL.revokeObjectURL(url), 30000)
-}
-
 export default function Exchange({
   summary,
   year,
@@ -51,6 +42,7 @@ export default function Exchange({
 }: ViewProps & { filters: Record<string, string>; generate: () => void }) {
   const [actions, setActions] = useState(false)
   const [documentOpen, setDocumentOpen] = useState(false)
+  const [statementOpen, setStatementOpen] = useState(false)
   const [opened, setOpened] = useState(false)
   const [loading, setLoading] = useState(false)
   const [preview, setPreview] = useState<Preview>()
@@ -197,6 +189,15 @@ export default function Exchange({
                   className="btn small"
                   onClick={() => {
                     setActions(false)
+                    setStatementOpen(true)
+                  }}
+                >
+                  <Landmark /> Importar extrato OFX
+                </button>
+                <button
+                  className="btn small"
+                  onClick={() => {
+                    setActions(false)
                     generate()
                   }}
                 >
@@ -216,6 +217,9 @@ export default function Exchange({
           readOnly={readOnly}
           close={() => setDocumentOpen(false)}
         />
+      )}
+      {statementOpen && !readOnly && (
+        <StatementImport summary={summary} refresh={refresh} close={() => setStatementOpen(false)} />
       )}
       {picpay && !readOnly && (
         <PicPayImport

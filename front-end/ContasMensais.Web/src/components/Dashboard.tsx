@@ -9,10 +9,14 @@ import {
   ChevronRight,
   Plus,
   CircleHelp,
+  TrendingUp,
 } from 'lucide-react'
 import { brl, months, ym, type Budget, type Entry, type ViewProps } from '../finance'
 import GraficoTotais from './GraficoTotais'
+import DailyForecast from './DailyForecast'
 import PaymentAgenda from './PaymentAgenda'
+import { IncreaseAlert } from '../planning/RecurringCharges'
+import { averagePeriod, mainIncrease, spendingTrends } from '../spendingTrend'
 import { Modal } from '../ui'
 type Props = ViewProps & {
   openAgenda: () => void
@@ -127,6 +131,7 @@ function Metrics({ summary: s, year, month }: ViewProps) {
           {past ? 'Fechamento em ' : 'Até '}
           {lastDay}
         </span>
+        <DailyForecast forecast={s.forecast} today={s.today} hidden={hidden} />
       </section>
       {help && (
         <Modal title="Como ler os indicadores" onClose={() => setHelp(false)}>
@@ -148,14 +153,36 @@ function Metrics({ summary: s, year, month }: ViewProps) {
               pendentes até o fim do período, incluindo atrasos. Em meses passados, mostramos o saldo efetivo
               no último dia.
             </p>
+            <p>
+              <b>Menor saldo</b> é o ponto mais baixo até o fim do período, considerando cada conta no dia do
+              vencimento. Toque nele para ver o saldo dia a dia.
+            </p>
           </div>
         </Modal>
       )}
     </div>
   )
 }
-function Spending({ summary, viewList }: Pick<Props, 'summary' | 'viewList'>) {
+function Spending({
+  summary,
+  viewList,
+  year,
+  month,
+}: Pick<Props, 'summary' | 'viewList' | 'year' | 'month'>) {
   const [detail, setDetail] = useState(false)
+  const past = ym(year, month) < summary.today.slice(0, 7)
+  const trends = spendingTrends(summary)
+  const top = mainIncrease(trends)
+  const topName = summary.categories.find((c) => c.id === top?.categoryId)?.name
+  const period = averagePeriod(summary.spendingAverage?.months ?? 0)
+  // Durante o mês ainda faltam gastos. Só um mês encerrado pode ficar abaixo da média.
+  function comparison(id: string | null) {
+    const trend = trends.find((t) => t.categoryId === id)
+    if (!trend || (trend.percent < 0 && !past)) return ''
+    const average = 'média de ' + brl(trend.averageCents)
+    if (Math.abs(trend.percent) < 5) return 'Na ' + average
+    return Math.abs(trend.percent) + '% ' + (trend.percent > 0 ? 'acima' : 'abaixo') + ' da ' + average
+  }
   const data = summary.byCategory
     .map((row) => {
       const cat = summary.categories.find((c) => c.id === row.categoryId)
@@ -235,11 +262,24 @@ function Spending({ summary, viewList }: Pick<Props, 'summary' | 'viewList'>) {
           </div>
         </div>
       )}
+      {top && topName && (
+        <button className="spending-trend" onClick={() => viewList(top.categoryId ?? undefined)}>
+          <TrendingUp aria-hidden="true" />
+          <span>
+            <b>{topName}</b> {past ? 'ficou' : 'está'} <b>{top.percent}% acima</b> da média {period}.
+          </span>
+        </button>
+      )}
       {detail && (
         <Modal
           title="Despesas por categoria"
           onClose={() => setDetail(false)}
-          subtitle={'Total de ' + brl(total) + ' no mês, sem canceladas.'}
+          subtitle={
+            'Total de ' +
+            brl(total) +
+            ' no mês, sem canceladas.' +
+            (trends.length ? ' Comparação com a média ' + period + '.' : '')
+          }
         >
           <div className="category-key expanded">
             {data.map((r) => (
@@ -251,7 +291,10 @@ function Spending({ summary, viewList }: Pick<Props, 'summary' | 'viewList'>) {
                 }}
               >
                 <i style={{ background: r.color }} />
-                <span>{r.name}</span>
+                <span>
+                  {r.name}
+                  {comparison(r.categoryId) && <small>{comparison(r.categoryId)}</small>}
+                </span>
                 <strong>{brl(r.amountCents)}</strong>
                 <ChevronRight />
               </button>
@@ -279,6 +322,7 @@ export default function Dashboard(props: Props) {
         </section>
       )}
       <Metrics {...props} />
+      <IncreaseAlert summary={s} offline={props.offline} open={planning} />
       <PaymentAgenda {...props} />
       <div className="dash-grid">
         <GraficoTotais {...props} onSelect={changeMonth} />

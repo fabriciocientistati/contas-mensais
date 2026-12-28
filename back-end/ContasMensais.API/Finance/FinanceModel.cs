@@ -173,6 +173,8 @@ public static partial class FinanceModule
         paymentCodes.Property(c => c.Boleto).HasMaxLength(48);
         paymentCodes.Property(c => c.Pix).HasMaxLength(1024);
 
+        EntryReceipt.Configure(model);
+
         var transfers = Owned<Transfer>("Transfers");
         transfers.HasIndex(t => new { t.OwnerId, t.Date });
         transfers.HasOne<Wallet>().WithMany().HasForeignKey(t => new { t.OwnerId, t.FromWalletId })

@@ -33,7 +33,19 @@ export type Entry = {
   competence: string | null
   remainingCents?: number
 }
+export type Forecast = {
+  from: string
+  openingCents: number
+  lowestCents: number
+  lowestDate: string
+  negativeDate: string | null
+  lateIncomeCents: number
+  lateExpenseCents: number
+  days: { date: string; incomeCents: number; expenseCents: number; balanceCents: number }[]
+}
 export type Summary = {
+  forecast?: Forecast | null
+  spendingAverage?: { months: number; categories: { categoryId: string | null; averageCents: number }[] }
   today: string
   balanceCents: number
   projectedCents: number

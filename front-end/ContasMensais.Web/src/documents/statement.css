@@ -1,0 +1,52 @@
+.statement-bulk,
+.statement-line {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.statement-bulk {
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 10px 0;
+}
+.statement-rows {
+  max-height: 50vh;
+  margin: 8px 0 0;
+  padding: 0 4px 0 0;
+  overflow: auto;
+  list-style: none;
+}
+.statement-rows li {
+  padding: 13px 0;
+  border-top: 1px solid var(--line);
+}
+.statement-line > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.statement-line b {
+  font-size: 0.88rem;
+}
+.statement-line small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+}
+.statement-line strong {
+  flex: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.statement-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 9px;
+}
+.statement-choice select {
+  flex: 1 1 210px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+}

@@ -25,6 +25,7 @@ import {
   type Entry,
 } from '../finance'
 import { Modal, Loading } from '../ui'
+import Receipts from './Receipts'
 import { notify } from '../utils/notify'
 import { boletoDates, boletoSuggestedDate, parseBoleto } from '../documents/boleto'
 import { parsePix } from '../documents/pix'
@@ -481,6 +482,7 @@ export default function FormularioNovaConta({
             )}
           </dl>
           {paymentActions}
+          <Receipts entryId={e.id} readOnly={readOnly} />
           {error && <p className="error-text">{error}</p>}
           {history ? (
             <details>

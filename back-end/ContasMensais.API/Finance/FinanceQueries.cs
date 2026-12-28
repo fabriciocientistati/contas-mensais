@@ -50,7 +50,7 @@ public static partial class FinanceModule
             .ToLowerInvariant();
     }
 
-    private static string MerchantName(string description)
+    internal static string MerchantName(string description)
     {
         var location = StatementLocation.Match(description);
         if (!location.Success || location.Index < 2) return description;
@@ -239,11 +239,35 @@ public static partial class FinanceModule
             ? await accounts.Where(w => w.OpeningDate < end).SumAsync(w => w.OpeningCents)
                 + await cash.Where(m => m.Date < end).SumAsync(m => m.DeltaCents)
             : balanceCents + (income?.ThroughEnd ?? 0L) - (expense?.ThroughEnd ?? 0L);
+        DailyForecast? forecast = null;
+        if (end > today)
+        {
+            var pendingDays = await open.Where(e => e.DueDate < end).GroupBy(e => e.DueDate).Select(g => new
+            {
+                Date = g.Key,
+                Income = g.Sum(e => e.Kind == "receita" ? e.AmountCents : 0L),
+                Expense = g.Sum(e => e.Kind == "despesa" ? e.AmountCents : 0L)
+            }).ToListAsync();
+            forecast = DailyForecast.Build(balanceCents, today, start,
+                pendingDays.Select(d => new PendingDay(d.Date, d.Income, d.Expense)).ToList());
+        }
         var categories = await db.Set<Category>().AsNoTracking().Where(c => c.OwnerId == owner)
             .OrderBy(c => c.Name).ToListAsync();
         var byCategory = await active.Where(e => e.Kind == "despesa" && e.DueDate >= start && e.DueDate < end)
             .GroupBy(e => e.CategoryId).Select(g => new { CategoryId = g.Key, AmountCents = g.Sum(e => e.AmountCents) })
             .OrderByDescending(g => g.AmountCents).ToListAsync();
+        var averageStart = start.AddMonths(-3);
+        var previousSpending = await active.Where(e => e.Kind == "despesa" && e.DueDate >= averageStart && e.DueDate < start)
+            .GroupBy(e => new { e.CategoryId, e.DueDate.Year, e.DueDate.Month })
+            .Select(g => new { g.Key.CategoryId, g.Key.Year, g.Key.Month, Cents = g.Sum(e => e.AmountCents) }).ToListAsync();
+        // Quem começou há pouco tem menos de três meses. Meses sem nenhum registro não reduzem a média.
+        var averageMonths = previousSpending.Select(x => (x.Year, x.Month)).Distinct().Count();
+        var spendingAverage = new
+        {
+            months = averageMonths,
+            categories = previousSpending.GroupBy(x => x.CategoryId)
+                .Select(g => new { categoryId = g.Key, averageCents = g.Sum(x => x.Cents) / averageMonths })
+        };
         var yearly = await active.Where(e => e.DueDate >= year && e.DueDate < nextYear)
             .GroupBy(e => e.DueDate.Month).Select(g => new
             {
@@ -272,7 +296,7 @@ public static partial class FinanceModule
             paidCents = -realized.GetValueOrDefault("despesa"),
             receivableCents = income?.ThisMonth ?? 0L, payableCents = expense?.ThisMonth ?? 0L,
             overdue, overdueCents = overdueTotals?.Amount ?? 0L, overdueCount = overdueTotals?.Count ?? 0,
-            wallets, categories, byCategory, annual, upcoming, future
+            wallets, categories, byCategory, annual, upcoming, future, forecast, spendingAverage
         });
     }
 }

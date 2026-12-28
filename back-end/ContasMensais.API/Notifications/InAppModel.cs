@@ -84,6 +84,8 @@ internal static partial class InApp
         var series = db.ChangeTracker.Entries<Entry>().Select(e => e.Entity)
             .ToDictionary(e => e.Id, e => e.SeriesId);
 
+        var cards = db.ChangeTracker.Entries<Entry>().Select(e => e.Entity).ToDictionary(e => e.Id, e => e.CardId);
+
         foreach (var group in events.GroupBy(e => new
                  { e.OwnerId, e.ActorId, e.Action, Series = series.GetValueOrDefault(e.EntryId) }))
         {
@@ -94,7 +96,11 @@ internal static partial class InApp
             {
                 if (first.Action == "importação") description = "Despesas importadas";
                 if (first.Action == "pagamento")
-                    description = events.Any(e => e.Action == "importação") ? "Pagamentos importados" : "Fatura do cartão";
+                {
+                    // Um extrato pode quitar contas avulsas e faturas no mesmo comando.
+                    var paidCards = group.Select(e => cards.GetValueOrDefault(e.EntryId)).Distinct().ToArray();
+                    description = paidCards is [not null] ? "Fatura do cartão" : "Pagamentos importados";
+                }
             }
             db.Add(new InAppActivity
             {

@@ -1,0 +1,101 @@
+.forecast-low {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  margin-top: auto;
+  margin-bottom: -10px;
+  padding: 4px 0;
+  text-align: left;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  color: var(--muted);
+}
+.forecast-low > span {
+  flex: 1;
+  min-width: 0;
+}
+.forecast-low b {
+  font-weight: 650;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.forecast-date {
+  white-space: nowrap;
+}
+.forecast-low svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+.forecast-low:hover b {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.forecast-low.negative,
+.forecast-low.negative b,
+.forecast-summary .negative dd,
+.forecast-days td.negative {
+  color: var(--red);
+}
+.forecast-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0 0 14px;
+}
+.forecast-summary > div {
+  padding: 12px 14px;
+  border-radius: 11px;
+  background: var(--soft);
+}
+.forecast-summary dt {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.forecast-summary dd {
+  margin: 4px 0 0;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.forecast-days {
+  width: 100%;
+  margin: 14px 0;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+.forecast-days :is(th, td) {
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+}
+.forecast-days :is(th, td):first-child {
+  text-align: left;
+}
+.forecast-days thead th {
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 560;
+}
+.forecast-days tbody th {
+  background: transparent;
+  color: var(--ink);
+  font-weight: 560;
+}
+.forecast-days tbody small,
+.forecast-days td > span {
+  display: block;
+}
+.forecast-days tbody small {
+  color: var(--muted);
+  font-weight: 450;
+}
+.forecast-days td:last-child {
+  font-weight: 640;
+  white-space: nowrap;
+}
+.forecast-days .lowest {
+  background: var(--soft);
+}

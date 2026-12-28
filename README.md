@@ -11,7 +11,7 @@ O acesso é por convite. A abertura de um piloto no Railway depende da validaç�
 | 1 · Acesso privado | Sessões revogáveis, recuperação por código, convites, bloqueio e consulta restrita ao arquivo antigo | O titular precisa guardar o código de recuperação. A exclusão definitiva requer tratamento pelo responsável. |
 | 2 · Movimentações | Receitas e despesas individuais, contas financeiras, transferências, liquidação, estorno, histórico e painel | Pagamentos e recebimentos integrais. |
 | 3 · Planejamento | Parcelas, recorrências mensais, orçamento por categoria, projeções, avisos no aplicativo, resumo diário por e-mail, PDF e CSV | Recorrências sem término têm horizonte de geração limitado. O e-mail é opcional e exige confirmação do endereço. |
-| 4 · Organização e família | Cartões, compras e faturas, metas, importação CSV com prévia e compartilhamento opcional | Sem crédito rotativo, juros automáticos, OFX ou integração bancária. |
+| 4 · Organização e família | Cartões, compras e faturas, metas, importação CSV com prévia e compartilhamento opcional | Sem crédito rotativo, juros automáticos ou integração bancária direta. O extrato OFX é importado por arquivo. |
 
 Um convite de **cadastro** cria acesso ao aplicativo. Para ver o dinheiro de outra pessoa, é preciso aceitar um segundo convite, de **compartilhamento**. O titular pode revogar a associação. O leitor pode consultar e exportar. O editor também pode alterar movimentações. Administrar cadastros não dá acesso ao extrato de outras pessoas. Veja a [matriz completa de acesso](ACESSO-PRIVADO.md#modelo-de-acesso).
 
@@ -93,6 +93,7 @@ O [guia do frontend](front-end/ContasMensais.Web/README.md) cobre compilação, 
 | Receitas recebidas e despesas pagas | Movimentações efetivas no mês escolhido, conforme a data de liquidação e de eventuais estornos. |
 | A receber e a pagar | Lançamentos em aberto com vencimento no mês escolhido. Vencidos continuam pendentes até a baixa ou o cancelamento. |
 | Saldo previsto | Saldo de hoje mais entradas pendentes e menos saídas pendentes até o fim do mês escolhido, incluindo atrasos de meses anteriores. Meses encerrados mostram o saldo efetivo de fechamento. |
+| Menor saldo e saldo dia a dia | Saldo ao fim de cada dia do mês atual ou futuro, supondo cada lançamento em aberto quitado no vencimento. Atrasos entram hoje. O último dia coincide com o saldo previsto. |
 | Gráfico anual, gastos por categoria e orçamento | Vencimento dos lançamentos ativos, pagos ou pendentes. O alerta de orçamento começa em 80% do limite. |
 | Subtotal em Lançamentos | Resultado de todos os registros do período que atendem aos filtros, sem somar os cancelados. A busca afeta a lista e a exportação. Os indicadores gerais continuam independentes. |
 
@@ -101,6 +102,11 @@ O [guia do frontend](front-end/ContasMensais.Web/README.md) cobre compilação, 
 - **Liquidação** registra a data e a conta financeira efetiva. Para corrigir um lançamento liquidado, desfaça a baixa e então edite. O histórico permanece disponível.
 - **Parcelamento** divide o total contratado em centavos. R$ 100,00 em três vezes gera R$ 33,34, R$ 33,33 e R$ 33,33. A série tem identificador próprio, mesmo se houver outras compras com descrição igual.
 - **Recorrência** repete o valor mensal. Sem término, a criação gera até doze meses após a data inicial ou hoje, usando a mais recente. Amplie o horizonte em **Lançamentos → Gerar recorrências**. Uma ocorrência do dia 31 vai para o último dia de fevereiro e volta ao dia 31 em março. Alterações em série preservam ocorrências já liquidadas.
+- **Orçamento** vale por mês. Em **Planejamento**, **Copiar limites do mês anterior** traz os limites escolhidos que ainda não existem no mês aberto. Os já definidos não mudam.
+- **Média de gastos** compara cada categoria com os três meses anteriores, por vencimento. Quem tem menos histórico usa os meses com registros.
+- **Assinaturas e contas mensais** são reconhecidas por três meses seguidos com uma única cobrança da mesma descrição, ou por uma recorrência cadastrada. Parcelas ficam fora. Valores fixos avisam qualquer aumento a partir de R$ 1,00 e 1%. Valores variáveis avisam quando passam de 20% da média de três meses.
+- **Comprovantes** aceitam PDF, JPG, PNG e WebP de até 5 MB, com cinco arquivos por lançamento e 50 MB por espaço. O conteúdo fica no banco e exige acesso ao espaço.
+- **Extrato OFX** compara movimentações da conta com lançamentos e faturas em aberto de mesmo valor. Nada é gravado sem confirmação. Movimentações já registradas em até três dias não se repetem. OFX de cartão de crédito não é aceito.
 - **Cartão** reconhece cada parcela no mês de vencimento da fatura. Com fechamento no dia 20 e vencimento no dia 28, uma compra no dia 19 entra na fatura daquele mês. Uma compra no dia 20 entra na seguinte. Se o dia de vencimento for anterior ou igual ao de fechamento, o vencimento ocorre no mês posterior ao fechamento. Quitar a fatura baixa as parcelas uma vez. O estorno integral cancela o que ainda estiver em aberto e devolve ao caixa o que já foi pago. Use-o para valores pagos somente após a devolução efetiva.
 
 ## Onde estão as regras

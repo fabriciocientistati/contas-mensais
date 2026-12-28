@@ -514,6 +514,47 @@ public sealed class PlanningTests
     }
 
     [Fact]
+    public async Task CopiaDeLimitesPreservaOsJaDefinidosEFicaNoProprioEspaco()
+    {
+        await using var api = new ApiPrivadaFactory();
+        await api.InicializarAsync();
+        using var a = await api.EntrarAsync(ApiPrivadaFactory.Dono);
+        using var b = await api.EntrarAsync(ApiPrivadaFactory.Comum);
+        var (_, first) = await Setup(a);
+        async Task<Guid> Category(string name) =>
+            (await Post(a, "/categorias", new { name, color = "#006644" })).GetProperty("id").GetGuid();
+        var second = await Category("Segunda");
+        var third = await Category("Terceira");
+        async Task Limit(int year, int month, Guid categoryId, long limitCents) =>
+            (await a.PutAsJsonAsync("/orcamentos", new
+            {
+                requestId = Guid.NewGuid(), year, month, categoryId, limitCents, version = 0
+            })).EnsureSuccessStatusCode();
+        await Limit(2024, 11, third, 999);
+        await Limit(2024, 12, first, 10000);
+        await Limit(2024, 12, second, 20000);
+        await Limit(2024, 12, third, 30000);
+        await Limit(2025, 1, second, 25000);
+
+        const string route = "/orcamentos/copiar";
+        var input = new { requestId = Guid.NewGuid(), year = 2025, month = 1, categoryIds = new[] { first, second } };
+        Assert.Equal(1, (await Post(a, route, input)).GetProperty("copied").GetInt32());
+        // Repetir o mesmo pedido devolve a resposta original, sem copiar de novo.
+        Assert.Equal(1, (await Post(a, route, input)).GetProperty("copied").GetInt32());
+        var january = (await a.GetFromJsonAsync<JsonElement>("/orcamentos" + Month)).EnumerateArray()
+            .ToDictionary(x => x.GetProperty("categoryId").GetGuid(), x => x.GetProperty("limitCents").GetInt64());
+        Assert.Equal(new Dictionary<Guid, long> { [first] = 10000, [second] = 25000 }, january);
+
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await a.PostAsJsonAsync(route, input with { requestId = Guid.NewGuid() })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await b.PostAsJsonAsync(route,
+            input with { requestId = Guid.NewGuid(), categoryIds = new[] { third } })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await a.PostAsJsonAsync(route,
+            input with { requestId = Guid.NewGuid(), categoryIds = Array.Empty<Guid>() })).StatusCode);
+        Assert.Empty((await b.GetFromJsonAsync<JsonElement>("/orcamentos" + Month)).EnumerateArray());
+    }
+
+    [Fact]
     public async Task BuscaAceitaNomeExibidoEOriginalEAgrupaPendenciasPorFatura()
     {
         await using var api = new ApiPrivadaFactory();
