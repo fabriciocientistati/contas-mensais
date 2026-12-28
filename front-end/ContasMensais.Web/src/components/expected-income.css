@@ -1,0 +1,45 @@
+.income-preview {
+  margin: 14px 0 0;
+}
+.income-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.income-list li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  border-bottom: 1px solid var(--line);
+}
+.income-list strong {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.income-open {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.income-open b,
+.income-open small {
+  display: block;
+}
+.income-open small {
+  margin-top: 3px;
+  color: var(--muted);
+}
+.income-open:hover b {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.amount-next {
+  min-height: 44px;
+  margin-top: 6px;
+}
+.forecast-empty .btn {
+  margin-top: 10px;
+}

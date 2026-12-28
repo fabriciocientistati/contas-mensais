@@ -14,6 +14,7 @@ import {
 import { brl, months, ym, type Budget, type Entry, type ViewProps } from '../finance'
 import GraficoTotais from './GraficoTotais'
 import DailyForecast from './DailyForecast'
+import ExpectedIncome from './ExpectedIncome'
 import PaymentAgenda from './PaymentAgenda'
 import { IncreaseAlert } from '../planning/RecurringCharges'
 import SpendingDetail from '../planning/SpendingDetail'
@@ -57,10 +58,26 @@ function Curves() {
     </svg>
   )
 }
-function Metrics({ summary: s, year, month }: ViewProps) {
+function Metrics({
+  summary: s,
+  year,
+  month,
+  refresh,
+  readOnly,
+  offline,
+  inspect,
+}: ViewProps & Pick<Props, 'offline' | 'inspect'>) {
+  const [incomeOpen, setIncomeOpen] = useState(false)
   const [hidden, setHidden] = useState(false)
   const [help, setHelp] = useState(false)
   const past = ym(year, month) < s.today.slice(0, 7)
+  const ahead = ym(year, month) > s.today.slice(0, 7)
+  // Pela data prevista. Um salário antecipado continua sendo a receita deste mês, já recebida.
+  const expected = s.annual.find((row) => row.month === month)?.incomeCents ?? 0
+  const openIncome = () => {
+    if (offline) notify('Conecte-se para ver as receitas previstas.', 'error')
+    else setIncomeOpen(true)
+  }
   const value = (v: number) => (hidden ? '••••••' : brl(v))
   const lastDay = new Date(year, month, 0).getDate() + ' de ' + months[month - 1].toLowerCase()
   return (
@@ -89,17 +106,23 @@ function Metrics({ summary: s, year, month }: ViewProps) {
               (s.wallets.length === 1 ? ' conta financeira' : ' contas financeiras')}
         </span>
       </section>
-      <section className="panel metric">
+      <section className="panel metric income">
         <div className="metric-title">
           <span className="metric-icon">
             <ArrowDownLeft />
           </span>
-          Receitas recebidas
+          {ahead ? 'Receitas previstas' : 'Receitas recebidas'}
         </div>
-        <strong>{value(s.receivedCents)}</strong>
+        <strong>{value(ahead ? expected : s.receivedCents)}</strong>
         <span>
-          A receber <b>{value(s.receivableCents)}</b>
+          {ahead ? 'Já recebido' : 'A receber'} <b>{value(ahead ? expected - s.receivableCents : s.receivableCents)}</b>
         </span>
+        {!past && (expected > 0 || !readOnly) && (
+          <button type="button" className="forecast-low" aria-haspopup="dialog" onClick={openIncome}>
+            <span>{expected > 0 ? 'Ver receitas' : 'Adicionar salário ou outra receita'}</span>
+            <ChevronRight aria-hidden="true" />
+          </button>
+        )}
       </section>
       <section className="panel metric expense">
         <div className="metric-title">
@@ -132,8 +155,23 @@ function Metrics({ summary: s, year, month }: ViewProps) {
           {past ? 'Fechamento em ' : 'Até '}
           {lastDay}
         </span>
-        <DailyForecast forecast={s.forecast} today={s.today} hidden={hidden} />
+        <DailyForecast
+          forecast={s.forecast}
+          today={s.today}
+          hidden={hidden}
+          addIncome={readOnly ? undefined : openIncome}
+        />
       </section>
+      {incomeOpen && (
+        <ExpectedIncome
+          {...{ summary: s, year, month, refresh, readOnly, hidden }}
+          inspect={(entry, quick) => {
+            setIncomeOpen(false)
+            inspect(entry, quick)
+          }}
+          onClose={() => setIncomeOpen(false)}
+        />
+      )}
       {help && (
         <Modal title="Como ler os indicadores" onClose={() => setHelp(false)}>
           <div className="prose">

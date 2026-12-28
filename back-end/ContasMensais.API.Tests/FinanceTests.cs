@@ -336,6 +336,95 @@ public sealed class FinanceTests
     }
 
     [Fact]
+    public async Task ValorRecebidoPodeMudarSoNoMesOuTambemNosProximos()
+    {
+        await using var api = new ApiPrivadaFactory();
+        await api.InicializarAsync();
+        using var c = await api.EntrarAsync(Comum);
+        var walletId = Id(await Wallet(c));
+        var today = Today();
+        var start = new DateOnly(today.Year, today.Month, 1);
+        Task<JsonElement> Income(string description, string? seriesKind) => Post(c, "/lancamentos", new
+        {
+            requestId = Guid.NewGuid(), kind = "receita", description, amountCents = 100_000, dueDate = start, walletId, seriesKind
+        });
+        async Task<JsonElement> Entry(string description, int offset) => Assert.Single((await Read(c.GetAsync(
+            $"/lancamentos?{Period(start.AddMonths(offset))}&q={description}"))).GetProperty("items").EnumerateArray());
+        static long Cents(JsonElement item) => item.GetProperty("amountCents").GetInt64();
+        object Receive(JsonElement item, long? amountCents, string scope = "one") => new
+        {
+            version = Version(item), walletId, date = today, requestId = Guid.NewGuid(), amountCents, scope
+        };
+
+        // Desconto por falta: só este mês.
+        var first = await Income("Salario", "recorrente");
+        Assert.Equal(90_000, Cents(await Post(c, $"/lancamentos/{Id(first)}/pagar", Receive(first, 90_000))));
+        Assert.Equal(100_000, Cents(await Entry("Salario", 1)));
+        Assert.Equal(90_000, (await Summary(c, today)).GetProperty("balanceCents").GetInt64());
+
+        // Aumento: este, os próximos e os que ainda serão gerados. O já recebido não muda.
+        var second = await Entry("Salario", 1);
+        await Post(c, $"/lancamentos/{Id(second)}/pagar", Receive(second, 120_000, "future"));
+        Assert.Equal(90_000, Cents(await Entry("Salario", 0)));
+        Assert.Equal(120_000, Cents(await Entry("Salario", 1)));
+        Assert.Equal(120_000, Cents(await Entry("Salario", 5)));
+        await Post(c, "/recorrencias/gerar", new { through = start.AddMonths(20), requestId = Guid.NewGuid() });
+        Assert.Equal(120_000, Cents(await Entry("Salario", 18)));
+        Assert.Equal(210_000, (await Summary(c, today)).GetProperty("balanceCents").GetInt64());
+
+        // Extra avulso, para mais. Sem série, não há próximos para atualizar.
+        var extra = await Income("Extra", null);
+        await Post(c, $"/lancamentos/{Id(extra)}/pagar", Receive(extra, 130_000, "future"), HttpStatusCode.BadRequest);
+        foreach (var invalid in new long[] { 0, -1, 10_000_000_000 })
+            await Post(c, $"/lancamentos/{Id(extra)}/pagar", Receive(extra, invalid), HttpStatusCode.BadRequest);
+        var received = await Post(c, $"/lancamentos/{Id(extra)}/pagar", Receive(extra, 130_000));
+        Assert.Equal(340_000, (await Summary(c, today)).GetProperty("balanceCents").GetInt64());
+
+        // Desfazer devolve exatamente o que entrou.
+        await Post(c, $"/lancamentos/{Id(extra)}/estornar", new { version = Version(received), requestId = Guid.NewGuid() });
+        Assert.Equal(210_000, (await Summary(c, today)).GetProperty("balanceCents").GetInt64());
+    }
+
+    [Fact]
+    public async Task ReceitaNoUltimoDiaAcompanhaCadaMesEPodeSerRecebidaAntes()
+    {
+        await using var api = new ApiPrivadaFactory();
+        await api.InicializarAsync();
+        using var c = await api.EntrarAsync(Comum);
+        var walletId = Id(await Wallet(c, 1_000));
+        object Salary(string dueDate, int anchorDay, string seriesKind = "recorrente") => new
+        {
+            requestId = Guid.NewGuid(), kind = "receita", description = "Salário", amountCents = 500_000,
+            dueDate, walletId, seriesKind, anchorDay, count = seriesKind == "parcelada" ? 2 : (int?)null
+        };
+        // Começa em fevereiro, o caso em que o dia 28 não pode virar a regra.
+        var first = await Post(c, "/lancamentos", Salary("2025-02-28", 31));
+        async Task<string?> Due(int year, int month) =>
+            Assert.Single((await Read(c.GetAsync($"/lancamentos?ano={year}&mes={month}"))).GetProperty("items").EnumerateArray())
+                .GetProperty("dueDate").GetString();
+        Assert.Equal("2025-02-28", await Due(2025, 2));
+        Assert.Equal("2025-03-31", await Due(2025, 3));
+        Assert.Equal("2025-04-30", await Due(2025, 4));
+        Assert.Equal(1, first.GetProperty("installment").GetInt32());
+
+        // Ampliar depois mantém o último dia.
+        var today = Today();
+        await Post(c, $"/lancamentos/{Id(first)}/pagar", new { version = 1, walletId, date = "2025-02-20", requestId = Guid.NewGuid() });
+        await Post(c, "/recorrencias/gerar", new { through = today.AddMonths(30), requestId = Guid.NewGuid() });
+        for (var month = new DateOnly(today.Year, today.Month, 1).AddMonths(14); month < today.AddMonths(28); month = month.AddMonths(1))
+            Assert.Equal(month.AddMonths(1).AddDays(-1).ToString("yyyy-MM-dd"), await Due(month.Year, month.Month));
+        // O adiantamento entra uma vez, na data em que o dinheiro caiu.
+        var february = await Read(c.GetAsync("/financeiro/resumo?ano=2025&mes=2"));
+        Assert.Equal(500_000, february.GetProperty("receivedCents").GetInt64());
+        Assert.Equal(0, february.GetProperty("receivableCents").GetInt64());
+        Assert.Equal(501_000, february.GetProperty("balanceCents").GetInt64());
+
+        foreach (var invalid in new[] { Salary("2025-02-27", 31), Salary("2025-03-30", 31), Salary("2025-03-31", 32),
+            Salary("2025-03-31", 31, "parcelada") })
+            await Post(c, "/lancamentos", invalid, HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
     public async Task RecorrenciaSemFimPodeSerAmpliadaUmaVezETerminadaPreservandoOPassado()
     {
         await using var api = new ApiPrivadaFactory();

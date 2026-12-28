@@ -130,6 +130,30 @@ export const shortMonth = (m: number) => months[m - 1].slice(0, 3)
 export const pad = (n: number) => String(n).padStart(2, '0')
 export const dateLabel = (iso: string) => iso.slice(0, 10).split('-').reverse().join('/')
 export const ym = (year: number, month: number) => year + '-' + pad(month)
+/** A próxima vez que esse dia acontece, a partir da data informada. */
+export function nextOccurrence(from: string, day: number): string {
+  const [year, month] = from.split('-').map(Number)
+  const at = (offset: number) => {
+    const first = new Date(Date.UTC(year, month - 1 + offset, 1))
+    const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate()
+    return ym(first.getUTCFullYear(), first.getUTCMonth() + 1) + '-' + pad(Math.min(day, last))
+  }
+  return at(0) >= from ? at(0) : at(1)
+}
+const plain = (text: string) =>
+  text
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+/** Usa a categoria citada no nome da receita. Sem correspondência, fica sem categoria. */
+export function incomeCategory(description: string, categories: Category[]): Category | undefined {
+  const words = ' ' + plain(description).replace(/[^\p{L}\d]+/gu, ' ').trim() + ' '
+  const named = categories.find((c) => words.includes(' ' + plain(c.name).trim() + ' '))
+  if (named) return named
+  return / (salarios?|13|13o|decimo terceiro|adiantamento|ferias|proventos?) /.test(words)
+    ? categories.find((c) => /^salarios?$/.test(plain(c.name).trim()))
+    : undefined
+}
 export function statusLabel(item: Entry, today: string) {
   if (item.cancelled) return 'Cancelada'
   if (item.paidDate) return item.kind === 'despesa' ? 'Paga' : 'Recebida'
