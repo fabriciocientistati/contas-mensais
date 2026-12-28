@@ -91,8 +91,8 @@ public sealed class RecurringChargesTests
 
         var average = (await client.GetFromJsonAsync<JsonElement>(
             $"/financeiro/resumo?ano={month.Year}&mes={month.Month}")).GetProperty("spendingAverage");
-        // Só dois dos três meses anteriores têm registros: 2 x (30 + 100) / 2.
-        Assert.Equal(2, average.GetProperty("months").GetInt32());
+        // O mês em que o uso começou fica fora. Resta o anterior: 30 + 100.
+        Assert.Equal(1, average.GetProperty("months").GetInt32());
         Assert.Equal(13000, Assert.Single(average.GetProperty("categories").EnumerateArray())
             .GetProperty("averageCents").GetInt64());
     }

@@ -41,6 +41,7 @@ public static partial class FinanceModule
         group.MapPost("/lancamentos/{id:guid}/cancelar", Cancel);
         group.MapPost("/recorrencias/gerar", Extend);
         group.MapGet("/financeiro/assinaturas", ListRecurringCharges);
+        group.MapGet("/financeiro/gastos", ListSpending);
         MapReceipts(group);
         group.MapGet("/transferencias", ListTransfers);
         group.MapPost("/transferencias", Move);

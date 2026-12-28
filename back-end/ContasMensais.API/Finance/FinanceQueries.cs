@@ -253,20 +253,26 @@ public static partial class FinanceModule
         }
         var categories = await db.Set<Category>().AsNoTracking().Where(c => c.OwnerId == owner)
             .OrderBy(c => c.Name).ToListAsync();
-        var byCategory = await active.Where(e => e.Kind == "despesa" && e.DueDate >= start && e.DueDate < end)
-            .GroupBy(e => e.CategoryId).Select(g => new { CategoryId = g.Key, AmountCents = g.Sum(e => e.AmountCents) })
-            .OrderByDescending(g => g.AmountCents).ToListAsync();
         var averageStart = start.AddMonths(-3);
-        var previousSpending = await active.Where(e => e.Kind == "despesa" && e.DueDate >= averageStart && e.DueDate < start)
-            .GroupBy(e => new { e.CategoryId, e.DueDate.Year, e.DueDate.Month })
-            .Select(g => new { g.Key.CategoryId, g.Key.Year, g.Key.Month, Cents = g.Sum(e => e.AmountCents) }).ToListAsync();
-        // Quem começou há pouco tem menos de três meses. Meses sem nenhum registro não reduzem a média.
-        var averageMonths = previousSpending.Select(x => (x.Year, x.Month)).Distinct().Count();
+        var spending = await SpendingBetween(db, owner, averageStart, end, ctx.RequestAborted);
+        var byCategory = spending.Where(e => e.Date >= start).GroupBy(e => e.CategoryId)
+            .Select(g => new { CategoryId = g.Key, AmountCents = g.Sum(e => e.AmountCents) })
+            .OrderByDescending(g => g.AmountCents).ToList();
+        var previousSpending = spending.Where(e => e.Date < start).ToList();
+        // O primeiro mês de uso costuma estar incompleto e faria qualquer gasto parecer acima da média.
+        if (previousSpending.Count > 0 && !await SpentBefore(db, owner, averageStart, ctx.RequestAborted))
+        {
+            var first = previousSpending.Min(e => e.Date);
+            var complete = new DateOnly(first.Year, first.Month, 1).AddMonths(1);
+            previousSpending.RemoveAll(e => e.Date < complete);
+        }
+        // Meses sem nenhum registro não reduzem a média.
+        var averageMonths = previousSpending.Select(e => (e.Date.Year, e.Date.Month)).Distinct().Count();
         var spendingAverage = new
         {
             months = averageMonths,
-            categories = previousSpending.GroupBy(x => x.CategoryId)
-                .Select(g => new { categoryId = g.Key, averageCents = g.Sum(x => x.Cents) / averageMonths })
+            categories = previousSpending.GroupBy(e => e.CategoryId)
+                .Select(g => new { categoryId = g.Key, averageCents = g.Sum(e => e.AmountCents) / averageMonths })
         };
         var yearly = await active.Where(e => e.DueDate >= year && e.DueDate < nextYear)
             .GroupBy(e => e.DueDate.Month).Select(g => new
