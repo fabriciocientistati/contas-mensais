@@ -1,12 +1,12 @@
 import { useState } from 'react'
-import { ChevronRight, TriangleAlert } from 'lucide-react'
+import { ChevronRight, Plus, TriangleAlert } from 'lucide-react'
 import { brl, dateLabel, type Forecast } from '../finance'
 import { Modal } from '../ui'
 import './daily-forecast.css'
 
-type Props = { forecast?: Forecast | null; today: string; hidden: boolean }
+type Props = { forecast?: Forecast | null; today: string; hidden: boolean; addIncome?: () => void }
 
-export default function DailyForecast({ forecast: f, today, hidden }: Props) {
+export default function DailyForecast({ forecast: f, today, hidden, addIncome }: Props) {
   const [open, setOpen] = useState(false)
   // Meses encerrados, API anterior ou nenhum movimento: o saldo previsto já diz tudo.
   if (!f?.days.length) return null
@@ -54,10 +54,24 @@ export default function DailyForecast({ forecast: f, today, hidden }: Props) {
             </div>
           </dl>
           {noIncome && (
-            <p className="notice">
-              Não há receitas previstas neste período. Lance o salário e outras entradas para a previsão ficar
+            <div className="notice forecast-empty">
+              Não há receitas previstas neste período. Inclua o salário e outras entradas para a previsão ficar
               completa.
-            </p>
+              {addIncome && (
+                <div>
+                  <button
+                    type="button"
+                    className="btn small"
+                    onClick={() => {
+                      setOpen(false)
+                      addIncome()
+                    }}
+                  >
+                    <Plus /> Adicionar receita
+                  </button>
+                </div>
+              )}
+            </div>
           )}
           <table className="forecast-days">
             <thead>

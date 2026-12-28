@@ -14,9 +14,11 @@ public static partial class FinanceModule
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool RememberCategory = false,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PaymentCodesInput? PaymentCodes = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DefaultToOther = false,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ResponsibilityInput? Responsibility = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ResponsibilityInput? Responsibility = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? AnchorDay = null);
     private sealed record EntryAction(int Version, Guid RequestId, Guid? WalletId = null, DateOnly? Date = null,
-        string? Scope = null);
+        string? Scope = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? AmountCents = null);
     private sealed record ThroughInput(DateOnly Through, Guid RequestId);
 
     private static async Task<IResult?> ValidateEntry(AppDbContext db, Guid owner, DateOnly today, EntryInput data)
@@ -48,6 +50,20 @@ public static partial class FinanceModule
                 return Invalid("A liquidação não pode anteceder a abertura da conta.");
         }
         return null;
+    }
+
+    // Uma série que começa em 28/02 e recebe "dia 31" precisa voltar a 31/03. A âncora fica no mês
+    // anterior mais próximo que tem esse dia, e a numeração das ocorrências não muda.
+    private static (DateOnly Anchor, int Number) AnchorFor(DateOnly due, int day)
+    {
+        var month = new DateOnly(due.Year, due.Month, 1);
+        var number = 1;
+        while (DateTime.DaysInMonth(month.Year, month.Month) < day)
+        {
+            month = month.AddMonths(-1);
+            number--;
+        }
+        return (month.AddDays(day - 1), number);
     }
 
     private static Task<IResult> CreateEntry(HttpContext ctx, AppDbContext db, EntryInput data) =>
@@ -90,6 +106,10 @@ public static partial class FinanceModule
             else
             {
                 var split = data.SeriesKind == "parcelada";
+                if (data.AnchorDay is { } day && (split || data.Competence.HasValue || day is < 1 or > 31 ||
+                    data.DueDate.Day != Math.Min(day, DateTime.DaysInMonth(data.DueDate.Year, data.DueDate.Month))))
+                    return Invalid("O dia de repetição não corresponde à primeira data.");
+                var (anchor, anchorNumber) = AnchorFor(data.DueDate, data.AnchorDay ?? data.DueDate.Day);
                 if (split && (data.Count is null or < 2 or > 360 || data.Count > data.AmountCents || data.EndDate.HasValue))
                     return Invalid("Divida o valor entre 2 e 360 parcelas, com ao menos um centavo por parcela.");
                 var through = split ? data.DueDate.AddMonths(data.Count!.Value - 1) :
@@ -101,7 +121,7 @@ public static partial class FinanceModule
                 {
                     OwnerId = owner, SeriesKind = data.SeriesKind, Description = data.Description.Trim(),
                     Kind = data.Kind, AmountCents = data.AmountCents, WalletId = data.WalletId,
-                    CategoryId = categoryId, Anchor = data.DueDate, AnchorCompetence = data.Competence,
+                    CategoryId = categoryId, Anchor = anchor, AnchorNumber = anchorNumber, AnchorCompetence = data.Competence,
                     Count = split ? data.Count : null, EndDate = data.EndDate
                 };
                 db.Set<EntrySeries>().Add(series);
@@ -260,6 +280,39 @@ public static partial class FinanceModule
             return Results.Ok(item);
         });
 
+    // O valor real pode diferir do previsto: desconto por falta, aumento, juros. Por padrão muda só
+    // esta ocorrência. Com "future", as próximas em aberto e as que ainda serão geradas acompanham.
+    private static async Task<IResult?> AdjustAmount(AppDbContext db, Entry item, long cents, string? scope,
+        Guid actor, DateOnly today)
+    {
+        if (cents is <= 0 or > MaximumCents) return Invalid("Informe um valor positivo.");
+        if (cents == item.AmountCents) return null;
+        var future = scope == "future";
+        if (future && item.SeriesKind != "recorrente")
+            return Invalid("Somente lançamentos mensais podem atualizar os próximos.");
+        var targets = await Targets(db, item, scope);
+        if (item.SeriesId.HasValue)
+        {
+            var series = await db.Set<EntrySeries>().SingleAsync(s => s.OwnerId == item.OwnerId && s.Id == item.SeriesId);
+            series.Version++;
+            if (future) series.AmountCents = cents;
+            if (series.SeriesKind == "parcelada")
+            {
+                series.AmountCents += cents - item.AmountCents;
+                if (series.AmountCents > MaximumCents) return Invalid("O total do contrato ultrapassa o limite aceito.");
+                foreach (var part in await Entries(db, item.OwnerId).Where(e => e.SeriesId == series.Id).ToListAsync())
+                    part.ContractCents = series.AmountCents;
+            }
+        }
+        foreach (var target in targets)
+        {
+            target.AmountCents = cents;
+            target.Version++;
+            Record(db, target, actor, "edição", today);
+        }
+        return null;
+    }
+
     private static Task<IResult> Pay(HttpContext ctx, AppDbContext db, Guid id, EntryAction data) =>
         Execute(ctx, db, data.RequestId, data, async () =>
         {
@@ -276,6 +329,8 @@ public static partial class FinanceModule
             var date = data.Date ?? today;
             if (date < wallet.OpeningDate || date > today)
                 return Invalid("A liquidação deve ocorrer entre a abertura da conta e hoje.");
+            if (data.AmountCents is { } cents &&
+                await AdjustAmount(db, item, cents, data.Scope, FinanceAccess.User(ctx), today) is { } invalid) return invalid;
             Settle(db, item, wallet.Id, date, FinanceAccess.User(ctx));
             return Results.Ok(item);
         });

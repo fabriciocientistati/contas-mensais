@@ -199,6 +199,7 @@ export default function FormularioNovaConta({
     e?.dueDate ??
     (boleto || pix ? suggestedDue : s.today.startsWith(period) ? s.today : period + '-01')
   const money = moneyToCents(amount)
+  const amountChanged = !!e && mode === 'pagar' && money > 0 && money !== e.amountCents
   const dueMismatch =
     suggestedDue && due && due !== suggestedDue && !boletoDates(boleto?.dueFactor).includes(due)
   const title = {
@@ -213,6 +214,7 @@ export default function FormularioNovaConta({
   function go(next: Mode) {
     setError('')
     setScope('one')
+    setAmount(undefined)
     setMode(next)
     setRequestId(crypto.randomUUID())
   }
@@ -224,6 +226,7 @@ export default function FormularioNovaConta({
     const walletId = data.get('wallet') || null
     if (form && (!Number.isFinite(money) || money < 1 || (split && money < count)))
       return setError('Confira o valor. Cada lançamento deve ter pelo menos um centavo.')
+    if (pay && !(money > 0)) return setError('Confira o valor. Ele deve ser maior que zero.')
     let codes: PaymentCodes | undefined
     if (form && !income && (!e || paymentCodes)) {
       const line = boleto?.line
@@ -271,6 +274,8 @@ export default function FormularioNovaConta({
           ...base,
           walletId,
           date: data.get('date') || null,
+          ...(pay ? { scope: amountChanged ? scope : 'one' } : {}),
+          ...(amountChanged ? { amountCents: money } : {}),
         })
       refresh()
       onClose()
@@ -860,6 +865,36 @@ export default function FormularioNovaConta({
             {pay &&
               (s.wallets.length ? (
                 <>
+                  <label className="field span2">
+                    Valor {income ? 'recebido' : 'pago'} (R$)
+                    <input
+                      required
+                      inputMode="decimal"
+                      value={amount}
+                      onChange={(event) => setAmount(event.target.value)}
+                    />
+                  </label>
+                  {amountChanged && e && (
+                    <div className="notice span2" role="status">
+                      {brl(Math.abs(money - e.amountCents))} a {money > e.amountCents ? 'mais' : 'menos'} que o
+                      previsto.{' '}
+                      {e.seriesKind === 'recorrente'
+                        ? scope === 'future'
+                          ? 'Os próximos meses também passam para ' + brl(money) + '.'
+                          : 'Os próximos meses continuam em ' + brl(e.amountCents) + '.'
+                        : 'Muda somente este lançamento.'}
+                      {e.seriesKind === 'recorrente' && (
+                        <label className="check amount-next">
+                          <input
+                            type="checkbox"
+                            checked={scope === 'future'}
+                            onChange={(event) => setScope(event.target.checked ? 'future' : 'one')}
+                          />
+                          Usar este valor também nos próximos meses
+                        </label>
+                      )}
+                    </div>
+                  )}
                   {wallet}
                   {paidDate}
                 </>
