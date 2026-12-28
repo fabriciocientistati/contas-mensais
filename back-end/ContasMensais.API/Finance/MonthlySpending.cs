@@ -35,6 +35,18 @@ public static partial class FinanceModule
             .OrderBy(e => e.Date).ThenBy(e => e.Description, StringComparer.Ordinal).ThenBy(e => e.Id).ToList();
     }
 
+    // Usa a mesma data do gasto. As primeiras faturas vencem depois do mês em que o uso começou.
+    private static async Task<bool> SpentBefore(AppDbContext db, Guid owner, DateOnly date, CancellationToken ct)
+    {
+        var active = Entries(db, owner).AsNoTracking().Where(e => !e.Cancelled && e.Kind == "despesa");
+        if (await active.AnyAsync(e => e.DueDate < date, ct)) return true;
+        var purchases = await (from e in active
+                               join p in db.Set<CardPurchase>() on e.PurchaseId equals p.Id
+                               where e.CardId != null && p.OwnerId == owner && p.PurchaseDate < date
+                               select new { p.PurchaseDate, e.Installment }).Distinct().ToListAsync(ct);
+        return purchases.Any(e => e.PurchaseDate.AddMonths((e.Installment ?? 1) - 1) < date);
+    }
+
     private static async Task<IResult> ListSpending(HttpContext ctx, AppDbContext db, int ano, int mes)
     {
         if (!Period(ano, mes)) return Invalid("Período inválido.");

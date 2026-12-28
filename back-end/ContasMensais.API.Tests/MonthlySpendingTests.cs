@@ -62,6 +62,17 @@ public sealed class MonthlySpendingTests
         Assert.Equal(10_000 + 10_000 + 500, await Spent(2025, 1));
         Assert.Equal(20_000, await Spent(2025, 2));
 
+        async Task<(int Months, long Cents)> Average(int month)
+        {
+            var average = (await client.GetFromJsonAsync<JsonElement>($"/financeiro/resumo?ano=2025&mes={month}"))
+                .GetProperty("spendingAverage");
+            return (average.GetProperty("months").GetInt32(),
+                Assert.Single(average.GetProperty("categories").EnumerateArray()).GetProperty("averageCents").GetInt64());
+        }
+        // Dezembro, primeiro mês de uso, fica fora. Janeiro conta, embora as primeiras faturas vençam nele.
+        Assert.Equal((2, (20_500 + 20_000) / 2), await Average(3));
+        Assert.Equal((3, (20_500 + 20_000 + 10_000) / 3), await Average(4));
+
         // O que sai da conta em janeiro continua pelo vencimento: 1.000 + 10.000 do curso + 500.
         var january = await client.GetFromJsonAsync<JsonElement>("/lancamentos?ano=2025&mes=1");
         Assert.Equal(11_500, january.GetProperty("expenseCents").GetInt64());

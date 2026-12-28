@@ -260,7 +260,7 @@ public static partial class FinanceModule
             .OrderByDescending(g => g.AmountCents).ToList();
         var previousSpending = spending.Where(e => e.Date < start).ToList();
         // O primeiro mês de uso costuma estar incompleto e faria qualquer gasto parecer acima da média.
-        if (previousSpending.Count > 0 && !await active.AnyAsync(e => e.Kind == "despesa" && e.DueDate < averageStart))
+        if (previousSpending.Count > 0 && !await SpentBefore(db, owner, averageStart, ctx.RequestAborted))
         {
             var first = previousSpending.Min(e => e.Date);
             var complete = new DateOnly(first.Year, first.Month, 1).AddMonths(1);
