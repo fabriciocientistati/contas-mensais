@@ -70,6 +70,21 @@ describe('Copiar limites do mês anterior', () => {
     expect(refresh).toHaveBeenCalledOnce()
   })
 
+  it('exclui um limite somente depois da confirmação', async () => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: undefined })
+    await render()
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Editar orçamento de Casa"]')!.click())
+    act(() => button('Excluir limite')!.click())
+    expect(post).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Seus lançamentos não mudam')
+    await act(async () => button('Confirmar exclusão')!.click())
+    expect(post).toHaveBeenCalledWith(
+      '/orcamentos/excluir',
+      expect.objectContaining({ year: 2027, month: 1, categoryId: 'Casa', version: 1 }),
+    )
+    expect(container.querySelector('dialog')).toBeNull()
+  })
+
   it('não oferece a cópia a leitores nem trava a tela se o mês anterior falhar', async () => {
     await render(true)
     expect(button('Copiar limites do mês anterior')).toBeUndefined()

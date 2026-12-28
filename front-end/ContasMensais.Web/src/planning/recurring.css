@@ -48,6 +48,14 @@
   width: 13px;
   height: 13px;
 }
+.spending-total {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
 .increase-alert {
   display: flex;
   align-items: flex-start;

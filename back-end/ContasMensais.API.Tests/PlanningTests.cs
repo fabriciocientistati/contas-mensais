@@ -552,6 +552,18 @@ public sealed class PlanningTests
         Assert.Equal(HttpStatusCode.BadRequest, (await a.PostAsJsonAsync(route,
             input with { requestId = Guid.NewGuid(), categoryIds = Array.Empty<Guid>() })).StatusCode);
         Assert.Empty((await b.GetFromJsonAsync<JsonElement>("/orcamentos" + Month)).EnumerateArray());
+
+        const string removal = "/orcamentos/excluir";
+        var remove = new { requestId = Guid.NewGuid(), year = 2025, month = 1, categoryId = first, version = 1 };
+        Assert.Equal(HttpStatusCode.NotFound, (await b.PostAsJsonAsync(removal, remove)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await a.PostAsJsonAsync(removal, remove with { requestId = Guid.NewGuid(), version = 2 })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await a.PostAsJsonAsync(removal, remove)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await a.PostAsJsonAsync(removal, remove)).StatusCode);
+        // Sai somente o limite daquele mês e daquela categoria.
+        Assert.Equal(second, Assert.Single((await a.GetFromJsonAsync<JsonElement>("/orcamentos" + Month)).EnumerateArray())
+            .GetProperty("categoryId").GetGuid());
+        Assert.Equal(3, (await a.GetFromJsonAsync<JsonElement>("/orcamentos?ano=2024&mes=12")).GetArrayLength());
     }
 
     [Fact]

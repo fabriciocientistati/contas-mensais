@@ -262,6 +262,14 @@
   height: 18px;
   accent-color: var(--accent);
 }
+.p-remove {
+  margin-right: auto;
+}
+.p-spending {
+  display: flex;
+  min-height: 44px;
+  margin-bottom: -12px;
+}
 .p-copy-open {
   margin-top: 16px;
 }

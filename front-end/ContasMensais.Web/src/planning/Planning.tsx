@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Copy, Pencil, Plus, Target, WalletCards } from 'lucide-react'
+import { Copy, Pencil, Plus, Target, Trash2, WalletCards } from 'lucide-react'
 import {
   brl,
   dateLabel,
@@ -13,6 +13,7 @@ import {
 import api from '../services/api'
 import { Loading, Modal } from '../ui'
 import CopyBudgets from './CopyBudgets'
+import SpendingDetail from './SpendingDetail'
 import { RecurringPanel } from './RecurringCharges'
 import { useSubmission } from './useSubmission'
 import './planning.css'
@@ -79,6 +80,8 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
   const [revision, setRevision] = useState(0)
   const [editor, setEditor] = useState<Editor>()
   const [copying, setCopying] = useState(false)
+  const [removing, setRemoving] = useState(false)
+  const [detail, setDetail] = useState<{ id: string; name: string }>()
   const { pending, error, setError, save } = useSubmission(() => {
     setEditor(undefined)
     setRevision((n) => n + 1)
@@ -112,7 +115,17 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
 
   function open(next: Editor) {
     setError('')
+    setRemoving(false)
     setEditor(next)
+  }
+  function removeBudget(budget: Budget) {
+    if (readOnly || pending) return
+    if (!removing) return setRemoving(true)
+    void save(
+      '/orcamentos/excluir',
+      { year, month, categoryId: budget.categoryId, version: budget.version },
+      'Limite excluído.',
+    )
   }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -197,8 +210,8 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
         </div>
         <div className="panel-body">
           <p className="muted">
-            Despesas pagas e em aberto com vencimento em {months[month - 1].toLowerCase()}. O alerta começa em
-            80% do limite.
+            O que você gastou em {months[month - 1].toLowerCase()}. Compras no cartão contam no mês da compra,
+            mesmo que a fatura vença depois.
           </p>
           {!budgets.length && (
             <div className="empty">
@@ -232,6 +245,9 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
                   {item.spentCents > item.limitCents ? 'Excesso de ' : 'Restam '}
                   {brl(Math.abs(item.limitCents - item.spentCents))}
                 </span>
+                <button className="link p-spending" onClick={() => setDetail({ id: item.categoryId, name })}>
+                  Ver gastos
+                </button>
               </article>
             )
           })}
@@ -311,6 +327,15 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
           ))}
         </div>
       </section>
+      {detail && (
+        <SpendingDetail
+          categoryId={detail.id}
+          name={detail.name}
+          year={year}
+          month={month}
+          onClose={() => setDetail(undefined)}
+        />
+      )}
       {copying && !readOnly && (
         <CopyBudgets
           limits={copyable}
@@ -403,7 +428,23 @@ export default function Planning({ summary, year, month, refresh, readOnly }: Vi
                 {error}
               </p>
             )}
+            {removing && budget && (
+              <p className="muted" role="status">
+                O limite sai somente de {months[month - 1].toLowerCase()}. Seus lançamentos não mudam.
+              </p>
+            )}
             <div className="modal-footer">
+              {budget && (
+                <button
+                  className="btn danger p-remove"
+                  type="button"
+                  disabled={pending}
+                  onClick={() => removeBudget(budget)}
+                >
+                  <Trash2 />
+                  {removing ? 'Confirmar exclusão' : 'Excluir limite'}
+                </button>
+              )}
               <button className="btn" type="button" disabled={pending} onClick={() => setEditor(undefined)}>
                 Cancelar
               </button>

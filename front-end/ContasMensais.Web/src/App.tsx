@@ -390,7 +390,6 @@ function Workspace({ profile, setProfile, end, logout, offline }: WorkspaceProps
                       if (offline) notify('Conecte-se para mudar o mês.', 'error')
                       else change(year, m)
                     }}
-                    viewList={(cat) => goOnline(1, cat)}
                     planning={() => goOnline(2)}
                     inspect={inspect}
                     newWallet={wallet}

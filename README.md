@@ -94,7 +94,8 @@ O [guia do frontend](front-end/ContasMensais.Web/README.md) cobre compilação, 
 | A receber e a pagar | Lançamentos em aberto com vencimento no mês escolhido. Vencidos continuam pendentes até a baixa ou o cancelamento. |
 | Saldo previsto | Saldo de hoje mais entradas pendentes e menos saídas pendentes até o fim do mês escolhido, incluindo atrasos de meses anteriores. Meses encerrados mostram o saldo efetivo de fechamento. |
 | Menor saldo e saldo dia a dia | Saldo ao fim de cada dia do mês atual ou futuro, supondo cada lançamento em aberto quitado no vencimento. Atrasos entram hoje. O último dia coincide com o saldo previsto. |
-| Gráfico anual, gastos por categoria e orçamento | Vencimento dos lançamentos ativos, pagos ou pendentes. O alerta de orçamento começa em 80% do limite. |
+| Gráfico anual de receitas e despesas | Vencimento dos lançamentos ativos, pagos ou pendentes. |
+| Gastos por categoria, média e orçamento | Mês do gasto. No cartão, vale a data da compra, e cada parcela conta em um mês a partir dela. Contas avulsas usam o vencimento. O alerta de orçamento começa em 80% do limite. |
 | Subtotal em Lançamentos | Resultado de todos os registros do período que atendem aos filtros, sem somar os cancelados. A busca afeta a lista e a exportação. Os indicadores gerais continuam independentes. |
 
 **Exemplo de conferência.** Uma conta financeira começa com R$ 500,00. Um salário de R$ 3.000,00 já recebido e pagamentos de R$ 1.000,00 resultam em R$ 2.500,00 hoje. Com mais R$ 800,00 a pagar e nenhuma entrada pendente, a projeção é R$ 1.700,00. Transferir R$ 300,00 para a reserva muda a distribuição entre contas e mantém ambos os totais. O progresso das metas é informado manualmente e não movimenta caixa.
@@ -103,7 +104,7 @@ O [guia do frontend](front-end/ContasMensais.Web/README.md) cobre compilação, 
 - **Parcelamento** divide o total contratado em centavos. R$ 100,00 em três vezes gera R$ 33,34, R$ 33,33 e R$ 33,33. A série tem identificador próprio, mesmo se houver outras compras com descrição igual.
 - **Recorrência** repete o valor mensal. Sem término, a criação gera até doze meses após a data inicial ou hoje, usando a mais recente. Amplie o horizonte em **Lançamentos → Gerar recorrências**. Uma ocorrência do dia 31 vai para o último dia de fevereiro e volta ao dia 31 em março. Alterações em série preservam ocorrências já liquidadas.
 - **Orçamento** vale por mês. Em **Planejamento**, **Copiar limites do mês anterior** traz os limites escolhidos que ainda não existem no mês aberto. Os já definidos não mudam.
-- **Média de gastos** compara cada categoria com os três meses anteriores, por vencimento. Quem tem menos histórico usa os meses com registros.
+- **Média de gastos** compara cada categoria com os três meses anteriores. Quem tem menos histórico usa os meses com registros, sem o primeiro, que costuma estar incompleto.
 - **Assinaturas e contas mensais** são reconhecidas por três meses seguidos com uma única cobrança da mesma descrição, ou por uma recorrência cadastrada. Parcelas ficam fora. Valores fixos avisam qualquer aumento a partir de R$ 1,00 e 1%. Valores variáveis avisam quando passam de 20% da média de três meses.
 - **Comprovantes** aceitam PDF, JPG, PNG e WebP de até 5 MB, com cinco arquivos por lançamento e 50 MB por espaço. O conteúdo fica no banco e exige acesso ao espaço.
 - **Extrato OFX** compara movimentações da conta com lançamentos e faturas em aberto de mesmo valor. Nada é gravado sem confirmação. Movimentações já registradas em até três dias não se repetem. OFX de cartão de crédito não é aceito.

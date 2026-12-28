@@ -12,6 +12,7 @@ public static partial class PlanningModule
         group.MapGet("/orcamentos", Budgets);
         group.MapPut("/orcamentos", SaveBudget);
         group.MapPost("/orcamentos/copiar", CopyBudgets);
+        group.MapPost("/orcamentos/excluir", RemoveBudget);
         group.MapGet("/metas", Goals);
         group.MapPost("/metas", CreateGoal);
         group.MapPut("/metas/{id:guid}", UpdateGoal);
@@ -47,6 +48,7 @@ public static partial class PlanningModule
         Results.Problem(detail: detail, statusCode: 409);
 
     private record BudgetRequest(Guid RequestId, int Year, int Month, Guid CategoryId, long LimitCents, int Version);
+    private record RemoveBudgetRequest(Guid RequestId, int Year, int Month, Guid CategoryId, int Version);
     private record CopyBudgetsRequest(Guid RequestId, int Year, int Month, Guid[]? CategoryIds);
     private record GoalRequest(Guid RequestId, string Name, string Kind, long TargetCents, long CurrentCents,
         DateOnly? DueDate, int Version = 0);
@@ -61,10 +63,9 @@ public static partial class PlanningModule
         var limits = await db.Set<Budget>().AsNoTracking()
             .Where(x => x.OwnerId == owner && x.Month == start)
             .Select(x => new { x.CategoryId, x.LimitCents, x.Version }).ToListAsync();
-        var spent = await db.Set<Entry>().Where(x => x.OwnerId == owner && !x.Cancelled &&
-                x.Kind == "despesa" && x.CategoryId != null && x.DueDate >= start && x.DueDate < end)
-            .GroupBy(x => x.CategoryId!.Value).Select(g => new { Category = g.Key, Total = g.Sum(x => x.AmountCents) })
-            .ToDictionaryAsync(x => x.Category, x => x.Total);
+        var spent = limits.Count == 0 ? [] : (await FinanceModule.SpendingBetween(db, owner, start, end, ctx.RequestAborted))
+            .Where(x => x.CategoryId != null).GroupBy(x => x.CategoryId!.Value)
+            .ToDictionary(g => g.Key, g => g.Sum(x => x.AmountCents));
         return Results.Ok(limits.Select(x => new
         {
             x.CategoryId, x.LimitCents, x.Version, SpentCents = spent.GetValueOrDefault(x.CategoryId)
@@ -92,6 +93,21 @@ public static partial class PlanningModule
             else current.Version++;
             current.LimitCents = request.LimitCents;
             return Results.Ok(new { current.Id, current.Version });
+        });
+
+    // O limite é só uma referência de planejamento. Nenhum lançamento muda com a exclusão.
+    private static Task<IResult> RemoveBudget(HttpContext ctx, AppDbContext db, RemoveBudgetRequest request) =>
+        FinanceModule.Execute(ctx, db, request.RequestId, request, async () =>
+        {
+            if (!ValidMonth(request.Year, request.Month)) return Invalid("Informe o mês e o ano.");
+            var owner = FinanceAccess.Owner(ctx);
+            var month = new DateOnly(request.Year, request.Month, 1);
+            var budget = await db.Set<Budget>().SingleOrDefaultAsync(x =>
+                x.OwnerId == owner && x.CategoryId == request.CategoryId && x.Month == month);
+            if (budget == null) return Missing();
+            if (budget.Version != request.Version) return Conflict();
+            db.Remove(budget);
+            return Results.NoContent();
         });
 
     /// <summary>Copia os limites escolhidos do mês anterior. Limites já definidos no destino são mantidos.</summary>

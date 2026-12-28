@@ -16,6 +16,8 @@ import GraficoTotais from './GraficoTotais'
 import DailyForecast from './DailyForecast'
 import PaymentAgenda from './PaymentAgenda'
 import { IncreaseAlert } from '../planning/RecurringCharges'
+import SpendingDetail from '../planning/SpendingDetail'
+import { notify } from '../utils/notify'
 import { averagePeriod, mainIncrease, spendingTrends } from '../spendingTrend'
 import { Modal } from '../ui'
 type Props = ViewProps & {
@@ -24,7 +26,6 @@ type Props = ViewProps & {
   viewInvoice: (id: string, dueDate: string) => void
   budgets: Budget[]
   changeMonth: (m: number) => void
-  viewList: (category?: string) => void
   planning: () => void
   inspect: (e: Entry, quick?: boolean) => void
   newWallet: () => void
@@ -145,8 +146,12 @@ function Metrics({ summary: s, year, month }: ViewProps) {
               estornos descontados.
             </p>
             <p>
-              <b>A receber e a pagar</b> somam os lançamentos em aberto com vencimento nesse mês. Os gráficos
-              também seguem o vencimento.
+              <b>A receber e a pagar</b> somam os lançamentos em aberto com vencimento nesse mês, como o
+              gráfico de receitas e despesas.
+            </p>
+            <p>
+              <b>Gastos por categoria e orçamento</b> usam o mês da compra, mesmo que a fatura do cartão vença
+              depois. Cada parcela conta em um mês.
             </p>
             <p>
               <b>Saldo previsto</b> soma ao saldo de hoje os recebimentos em aberto e desconta as despesas
@@ -163,12 +168,13 @@ function Metrics({ summary: s, year, month }: ViewProps) {
     </div>
   )
 }
+type Inspect = (id: string | null, name: string) => void
 function Spending({
   summary,
-  viewList,
+  inspectCategory,
   year,
   month,
-}: Pick<Props, 'summary' | 'viewList' | 'year' | 'month'>) {
+}: Pick<Props, 'summary' | 'year' | 'month'> & { inspectCategory: Inspect }) {
   const [detail, setDetail] = useState(false)
   const past = ym(year, month) < summary.today.slice(0, 7)
   const trends = spendingTrends(summary)
@@ -203,18 +209,16 @@ function Spending({
           },
         ]
       : data
-  function select(id: string | null) {
-    if (id && id !== 'more') {
-      setDetail(false)
-      viewList(id)
-    } else setDetail(true)
+  function select(id: string | null, name: string) {
+    if (id === 'more') setDetail(true)
+    else inspectCategory(id, name)
   }
   return (
     <section className="panel spending">
       <div className="panel-head">
         <div>
           <h2>Gastos por categoria</h2>
-          <p className="caption">Despesas do mês</p>
+          <p className="caption">Pelo mês da compra, não da fatura</p>
         </div>
         <button className="link" onClick={() => setDetail(true)}>
           Ver todas <ChevronRight />
@@ -253,7 +257,7 @@ function Spending({
           </div>
           <div className="category-key">
             {grouped.map((r) => (
-              <button key={r.categoryId} onClick={() => select(r.categoryId)}>
+              <button key={r.categoryId} onClick={() => select(r.categoryId, r.name)}>
                 <i style={{ background: r.color }} />
                 <span>{r.name}</span>
                 <strong>{Math.round((r.amountCents * 100) / total)}%</strong>
@@ -263,7 +267,7 @@ function Spending({
         </div>
       )}
       {top && topName && (
-        <button className="spending-trend" onClick={() => viewList(top.categoryId ?? undefined)}>
+        <button className="spending-trend" onClick={() => inspectCategory(top.categoryId, topName)}>
           <TrendingUp aria-hidden="true" />
           <span>
             <b>{topName}</b> {past ? 'ficou' : 'está'} <b>{top.percent}% acima</b> da média {period}.
@@ -287,7 +291,7 @@ function Spending({
                 key={r.categoryId}
                 onClick={() => {
                   setDetail(false)
-                  viewList(r.categoryId ?? undefined)
+                  inspectCategory(r.categoryId, r.name)
                 }}
               >
                 <i style={{ background: r.color }} />
@@ -306,7 +310,12 @@ function Spending({
   )
 }
 export default function Dashboard(props: Props) {
-  const { summary: s, budgets, changeMonth, planning, viewList, readOnly, newWallet } = props
+  const { summary: s, budgets, changeMonth, planning, readOnly, newWallet } = props
+  const [inspected, setInspected] = useState<{ id: string | null; name: string }>()
+  const inspectCategory: Inspect = (id, name) => {
+    if (props.offline) notify('Conecte-se para ver os gastos.', 'error')
+    else setInspected({ id, name })
+  }
   return (
     <div className="dashboard stack">
       {!s.wallets.length && !readOnly && (
@@ -326,14 +335,14 @@ export default function Dashboard(props: Props) {
       <PaymentAgenda {...props} />
       <div className="dash-grid">
         <GraficoTotais {...props} onSelect={changeMonth} />
-        <Spending {...props} />
+        <Spending {...props} inspectCategory={inspectCategory} />
       </div>
       {budgets.length > 0 && (
         <section className="panel">
           <div className="panel-head">
             <div>
               <h2>Orçamento mensal</h2>
-              <p className="caption">Gastos em relação aos limites</p>
+              <p className="caption">Gastos do mês em relação aos limites</p>
             </div>
             <button className="link" onClick={planning}>
               Planejar <ChevronRight />
@@ -347,7 +356,7 @@ export default function Dashboard(props: Props) {
                 <button
                   key={item.categoryId}
                   className="limit-line"
-                  onClick={() => viewList(item.categoryId)}
+                  onClick={() => inspectCategory(item.categoryId, cat?.name ?? 'Categoria')}
                 >
                   <span>
                     <b>{cat?.name}</b>
@@ -371,6 +380,15 @@ export default function Dashboard(props: Props) {
             })}
           </div>
         </section>
+      )}
+      {inspected && (
+        <SpendingDetail
+          categoryId={inspected.id}
+          name={inspected.name}
+          year={props.year}
+          month={props.month}
+          onClose={() => setInspected(undefined)}
+        />
       )}
     </div>
   )
