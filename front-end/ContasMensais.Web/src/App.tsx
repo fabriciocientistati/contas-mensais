@@ -30,6 +30,7 @@ import {
 } from './finance'
 import api, { switchContext, resetView } from './services/api'
 import { Loading, Modal, MonthPicker, Toasts } from './ui'
+import ErrorBoundary from './components/ErrorBoundary'
 import { notify } from './utils/notify'
 import { Brand } from './components/Brand'
 import Login from './components/Login'
@@ -71,6 +72,7 @@ function Workspace({ profile, setProfile, end, logout, offline }: WorkspaceProps
   const [centerOpen, setCenterOpen] = useState(false)
   const [targetCard, setTargetCard] = useState<string>()
   const [startFamily, setStartFamily] = useState(false)
+  const [startNotices, setStartNotices] = useState(false)
   const [settingsKey, setSettingsKey] = useState(0)
   const firstLoad = useRef(demo)
   const [page, setPage] = useState(0)
@@ -166,6 +168,7 @@ function Workspace({ profile, setProfile, end, logout, offline }: WorkspaceProps
   }, [period, year, month, owner, revision, offline])
   function go(n: number, cat?: string) {
     setStartFamily(false)
+    setStartNotices(false)
     setTargetCard(undefined)
     setCenterOpen(false)
     setCategory(cat)
@@ -217,8 +220,10 @@ function Workspace({ profile, setProfile, end, logout, offline }: WorkspaceProps
   const close = () => setDialog(undefined)
   const config = (
     <GerenciadorUsuarios
-      key={startFamily ? 'family' + settingsKey : 'settings'}
+      key={owner + (startFamily ? 'family' + settingsKey : startNotices ? 'notices' : 'settings')}
       startFamily={startFamily}
+      startNotices={startNotices}
+      finance={current && { summary: current.summary, year, month, refresh, readOnly }}
       spaces={spaces}
       currentOwner={owner}
       openSpace={switchSpace}
@@ -312,13 +317,15 @@ function Workspace({ profile, setProfile, end, logout, offline }: WorkspaceProps
                 {elsewhere && <i title="Há avisos em outro espaço" />}
               </button>
             </div>
-            <MonthPicker
-              year={year}
-              month={month}
-              change={change}
-              today={current?.summary.today ?? today}
-              disabled={offline}
-            />
+            {page !== 5 && (
+              <MonthPicker
+                year={year}
+                month={month}
+                change={change}
+                today={current?.summary.today ?? today}
+                disabled={offline}
+              />
+            )}
             <button
               className="icon-btn bell"
               disabled={!current || offline}
@@ -340,9 +347,9 @@ function Workspace({ profile, setProfile, end, logout, offline }: WorkspaceProps
                 (needsAttention(digest) || elsewhere || !!current?.summary.overdueCount) && <i />
               )}
             </button>
-            {!readOnly && page !== 5 && (
+            {!readOnly && page < 4 && (
               <button
-                className="btn primary add"
+                className={'btn add' + (page < 2 ? ' primary' : '')}
                 aria-label="Novo lançamento"
                 onClick={create}
                 disabled={!current}
@@ -358,53 +365,55 @@ function Workspace({ profile, setProfile, end, logout, offline }: WorkspaceProps
               Sem conexão. Consulta dos últimos dados em memória, sem gravações nem fila de envio.
             </p>
           )}
-          {page === 5 ? (
-            config
-          ) : error ? (
-            <div role="alert" className="panel empty">
-              {error}
-              <button className="btn" onClick={refresh}>
-                Tentar de novo
-              </button>
-            </div>
-          ) : !props || !current ? (
-            <Loading />
-          ) : (
-            <div key={owner}>
-              {page === 0 && (
-                <Dashboard
-                  {...props}
-                  openAgenda={openAgenda}
-                  offline={offline}
-                  viewInvoice={viewInvoice}
-                  budgets={current.budgets}
-                  changeMonth={(m) => {
-                    if (offline) notify('Conecte-se para mudar o mês.', 'error')
-                    else change(year, m)
-                  }}
-                  viewList={(cat) => goOnline(1, cat)}
-                  planning={() => goOnline(2)}
-                  inspect={inspect}
-                  newWallet={wallet}
-                />
-              )}
-              {page === 1 && (
-                <ListaContas
-                  {...props}
-                  key={period + (category ?? '')}
-                  offline={offline}
-                  initialCategory={category}
-                  inspect={inspect}
-                  create={create}
-                />
-              )}
-              {page === 2 && <Planning key={period} {...props} />}
-              {page === 3 && <Accounts {...props} />}
-              {page === 4 && (
-                <Cards key={period} {...props} targetCard={targetCard} viewInvoice={viewInvoice} />
-              )}
-            </div>
-          )}
+          <ErrorBoundary key={owner + page}>
+            {page === 5 ? (
+              config
+            ) : error ? (
+              <div role="alert" className="panel empty">
+                {error}
+                <button className="btn" onClick={refresh}>
+                  Tentar de novo
+                </button>
+              </div>
+            ) : !props || !current ? (
+              <Loading />
+            ) : (
+              <div key={owner}>
+                {page === 0 && (
+                  <Dashboard
+                    {...props}
+                    openAgenda={openAgenda}
+                    offline={offline}
+                    viewInvoice={viewInvoice}
+                    budgets={current.budgets}
+                    changeMonth={(m) => {
+                      if (offline) notify('Conecte-se para mudar o mês.', 'error')
+                      else change(year, m)
+                    }}
+                    viewList={(cat) => goOnline(1, cat)}
+                    planning={() => goOnline(2)}
+                    inspect={inspect}
+                    newWallet={wallet}
+                  />
+                )}
+                {page === 1 && (
+                  <ListaContas
+                    {...props}
+                    key={period + (category ?? '')}
+                    offline={offline}
+                    initialCategory={category}
+                    inspect={inspect}
+                    create={create}
+                  />
+                )}
+                {page === 2 && <Planning key={period} {...props} />}
+                {page === 3 && <Accounts {...props} />}
+                {page === 4 && (
+                  <Cards key={period} {...props} targetCard={targetCard} viewInvoice={viewInvoice} />
+                )}
+              </div>
+            )}
+          </ErrorBoundary>
         </div>
       </main>
       <div className="mobile-nav">
@@ -418,13 +427,13 @@ function Workspace({ profile, setProfile, end, logout, offline }: WorkspaceProps
               disabled={offline && i !== 0}
             >
               <Icon />
-              {name}
+              <span>{name}</span>
             </button>
           )
         })}
         <button onClick={() => setDialog('menu')}>
           <Menu />
-          Mais
+          <span>Mais</span>
         </button>
       </div>
       {dialog === 'menu' && (
@@ -539,6 +548,11 @@ function Workspace({ profile, setProfile, end, logout, offline }: WorkspaceProps
           offline={offline}
           zone={profile.timeZone}
           inspect={inspect}
+          viewInvoice={viewInvoice}
+          manageNotices={() => {
+            go(5)
+            setStartNotices(true)
+          }}
           onClose={() => setCenterOpen(false)}
         />
       )}

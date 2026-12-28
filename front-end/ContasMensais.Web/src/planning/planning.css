@@ -135,7 +135,7 @@
   display: block;
   width: 100%;
   height: 8px;
-  background: #edf1f3;
+  background: light-dark(#edf1f3, var(--soft));
   appearance: none;
   overflow: hidden;
   border-radius: 10px;
@@ -200,6 +200,14 @@
   font-size: 0.78rem;
   margin-top: 15px;
 }
+.entry-more-options > summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding-block: 8px;
+}
+.entry-more-options > .form-grid {
+  margin-top: 8px;
+}
 .p-bill {
   background-color: var(--soft);
 }
@@ -228,8 +236,8 @@
 }
 .p-notice {
   padding: 14px;
-  background: #eef7f3;
-  color: #164f44;
+  background: light-dark(#eef7f3, var(--green-soft));
+  color: light-dark(#164f44, var(--accent));
   border-radius: 10px;
   line-height: 1.6;
   margin: 0 0 6px;
@@ -314,4 +322,59 @@
   .p-item {
     padding: 14px 0;
   }
+}
+
+.p-card-compact .tag,
+.p-card-compact small {
+  margin-inline-start: 6px;
+}
+
+.purchase-actions {
+  position: relative;
+}
+
+.p-purchase {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(62%);
+}
+
+.p-purchase > .p-actions {
+  justify-content: flex-end;
+}
+
+.purchase-actions > summary.btn {
+  display: flex;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.purchase-actions > summary svg {
+  margin: 0;
+}
+
+.purchase-actions > summary::-webkit-details-marker {
+  display: none;
+}
+
+.purchase-actions-options {
+  position: absolute;
+  inset-inline-end: 0;
+  top: calc(100% + 4px);
+  z-index: 2;
+  display: grid;
+  gap: 4px;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 6px 20px #0003;
+}
+
+.purchase-actions-options .btn {
+  justify-content: flex-start;
+  min-height: 40px;
+  white-space: nowrap;
 }

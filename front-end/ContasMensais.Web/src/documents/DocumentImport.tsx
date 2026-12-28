@@ -1098,17 +1098,9 @@ function Review({
   )
 }
 
-export function DocumentImport(props: ViewProps) {
-  const [open, setOpen] = useState(false)
+export function DocumentImport(props: ViewProps & { close: () => void }) {
   if (props.readOnly) return null
-  return (
-    <>
-      <button type="button" className="btn small" onClick={() => setOpen(true)}>
-        <FileScan size={16} /> Foto ou PDF
-      </button>
-      {open && <Review {...props} close={() => setOpen(false)} />}
-    </>
-  )
+  return <Review {...props} />
 }
 
 export function PicPayImport(props: ViewProps & { source: PicPaySource; close: () => void }) {

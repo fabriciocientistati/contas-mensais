@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Download, FileText, Upload } from 'lucide-react'
+import { Download, Ellipsis, FileScan, FileText, Repeat2, Upload } from 'lucide-react'
 import { brl, dateLabel, errorMessage, ym, type ViewProps } from '../finance'
 import api from '../services/api'
 import { Modal } from '../ui'
@@ -47,7 +47,10 @@ export default function Exchange({
   refresh,
   readOnly,
   filters,
-}: ViewProps & { filters: Record<string, string> }) {
+  generate,
+}: ViewProps & { filters: Record<string, string>; generate: () => void }) {
+  const [actions, setActions] = useState(false)
+  const [documentOpen, setDocumentOpen] = useState(false)
   const [opened, setOpened] = useState(false)
   const [loading, setLoading] = useState(false)
   const [preview, setPreview] = useState<Preview>()
@@ -132,34 +135,88 @@ export default function Exchange({
   }
 
   return (
-    <div className="p-actions" role="group" aria-label="Relatórios e importação">
-      <button
-        type="button"
-        className="btn small"
-        disabled={busy}
-        title="PDF com todos os resultados dos filtros"
-        onClick={() => report('pdf')}
-      >
-        <FileText />
-        PDF
+    <>
+      <button className="btn small" onClick={() => setActions(true)} disabled={busy}>
+        <Ellipsis /> Mais ações
       </button>
-      <button
-        type="button"
-        className="btn small"
-        disabled={busy}
-        title="CSV com todos os resultados dos filtros"
-        onClick={() => report('csv')}
-      >
-        <Download />
-        CSV
-      </button>
-      {!readOnly && (
-        <button type="button" className="btn small" disabled={busy} onClick={() => setOpened(true)}>
-          <Upload />
-          Importar CSV
-        </button>
+      {actions && (
+        <Modal title="Mais ações" onClose={() => setActions(false)}>
+          <div className="ledger-actions">
+            <button
+              type="button"
+              className="btn small"
+              disabled={busy}
+              title="PDF com todos os resultados dos filtros"
+              onClick={() => {
+                setActions(false)
+                void report('pdf')
+              }}
+            >
+              <FileText />
+              Exportar PDF
+            </button>
+            <button
+              type="button"
+              className="btn small"
+              disabled={busy}
+              title="CSV com todos os resultados dos filtros"
+              onClick={() => {
+                setActions(false)
+                void report('csv')
+              }}
+            >
+              <Download />
+              Exportar CSV
+            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                className="btn small"
+                disabled={busy}
+                onClick={() => {
+                  setActions(false)
+                  setOpened(true)
+                }}
+              >
+                <Upload />
+                Importar CSV
+              </button>
+            )}
+            {!readOnly && (
+              <>
+                <button
+                  className="btn small"
+                  onClick={() => {
+                    setActions(false)
+                    setDocumentOpen(true)
+                  }}
+                >
+                  <FileScan /> Importar foto ou PDF
+                </button>
+                <button
+                  className="btn small"
+                  onClick={() => {
+                    setActions(false)
+                    generate()
+                  }}
+                >
+                  <Repeat2 /> Gerar recorrências
+                </button>
+              </>
+            )}
+          </div>
+        </Modal>
       )}
-      <DocumentImport summary={summary} year={year} month={month} refresh={refresh} readOnly={readOnly} />
+      {documentOpen && (
+        <DocumentImport
+          summary={summary}
+          year={year}
+          month={month}
+          refresh={refresh}
+          readOnly={readOnly}
+          close={() => setDocumentOpen(false)}
+        />
+      )}
       {picpay && !readOnly && (
         <PicPayImport
           source={picpay}
@@ -313,6 +370,6 @@ export default function Exchange({
           </form>
         </Modal>
       )}
-    </div>
+    </>
   )
 }

@@ -74,7 +74,7 @@ internal sealed record DueDigest(string Subject, string Text, string Html)
             html.Append($"<p>{limit}</p>");
         }
         var footer = $"Posição de {today:dd/MM/yyyy}. Confira no aplicativo antes de pagar. " +
-            "Para alterar ou desativar este resumo, abra Planejamento e escolha Vencimentos por e-mail.";
+            "Para alterar ou desativar este resumo, abra Configurações, Avisos e Vencimentos por e-mail.";
         text.AppendLine().AppendLine(footer);
         html.Append($"<p style=\"font-size:13px;color:#526475;line-height:1.6\">{footer}</p></main></body></html>");
         return new DueDigest("Contas Mensais · Resumo de vencimentos", text.ToString(), html.ToString());

@@ -1,3 +1,4 @@
+import AppearanceSettings from './AppearanceSettings'
 import { useEffect, useState, type FormEvent } from 'react'
 import {
   Archive,
@@ -19,7 +20,9 @@ import {
   Trash2,
 } from 'lucide-react'
 import api from '../services/api'
-import { dateLabel, errorMessage, ym, type Profile, type Space } from '../finance'
+import { dateLabel, errorMessage, ym, type Profile, type Space, type ViewProps } from '../finance'
+import { Categories } from './Accounts'
+import NoticeSettings from '../notifications/NoticeSettings'
 import { Loading, Modal } from '../ui'
 import { notify } from '../utils/notify'
 import './users.css'
@@ -35,6 +38,8 @@ type Props = {
   currentOwner: string
   openSpace: (ownerId: string) => void
   startFamily?: boolean
+  startNotices?: boolean
+  finance?: ViewProps
   offline: boolean
 }
 type Member = {
@@ -56,7 +61,7 @@ type ArchiveData = {
   }[]
   receitas: { id: string; valorTotal: number; atualizadoEm: string }[]
 }
-type Panel = 'account' | 'family' | 'users' | 'history' | 'privacy'
+type Panel = 'account' | 'family' | 'notices' | 'appearance' | 'categories' | 'users' | 'history' | 'privacy'
 type Action =
   | { kind: 'zone' | 'password' | 'recover' | 'logout' | 'delete' | 'create' | 'accept' | 'invite' }
   | { kind: 'share'; space: Space }
@@ -380,7 +385,7 @@ function FamilyPanel({
                 </div>
                 <div className="u-actions">
                   {enter(home)}
-                  <button className="btn primary small" onClick={() => act({ kind: 'share', space: home })}>
+                  <button className="btn small" onClick={() => act({ kind: 'share', space: home })}>
                     <UserRoundPlus />
                     Convidar para a casa
                   </button>
@@ -827,9 +832,11 @@ export default function GerenciadorUsuarios({
   currentOwner,
   openSpace,
   startFamily = false,
+  startNotices = false,
+  finance,
   offline,
 }: Props) {
-  const [section, setSection] = useState<Panel>(startFamily ? 'family' : 'account')
+  const [section, setSection] = useState<Panel>(startFamily ? 'family' : startNotices ? 'notices' : 'account')
   const [action, setAction] = useState<Action>()
   const [secret, setSecret] = useState<Secret>()
   const [revision, setRevision] = useState(0)
@@ -861,6 +868,9 @@ export default function GerenciadorUsuarios({
   }
   const sections: [Panel, string][] = [
     ['account', 'Conta e segurança'],
+    ['notices', 'Avisos'],
+    ['appearance', 'Aparência'],
+    ['categories', 'Categorias'],
     ['family', 'Compartilhamento'],
   ]
   if (profile.podeGerenciarUsuarios) sections.push(['users', 'Gestão de acesso'])
@@ -887,6 +897,9 @@ export default function GerenciadorUsuarios({
           Conecte-se à internet para consultar os acessos e alterar as configurações.
         </p>
       )}
+      {current === 'appearance' && <AppearanceSettings />}
+      {current === 'notices' && !offline && (finance ? <NoticeSettings {...finance} /> : <Loading />)}
+      {current === 'categories' && (finance ? <Categories {...finance} /> : <Loading />)}
       {current === 'account' && (
         <div className="u-grid">
           <section className="panel">

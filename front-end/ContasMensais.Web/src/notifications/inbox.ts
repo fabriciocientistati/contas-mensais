@@ -39,9 +39,15 @@ export type Inbox = Digest & {
   dueTodayCents: number
   upcomingCents: number
   total: number
-  agenda: Entry[]
+  agenda: AgendaPayment[]
   activities: Activity[]
 }
+export type AgendaPayment = {
+  id: string
+  description: string
+  dueDate: string
+  amountCents: number
+} & ({ invoice: true; entry: null } | { invoice: false; entry: Entry })
 export function dueBadge(due: string, today: string) {
   const days = (Date.parse(due) - Date.parse(today)) / 86400000
   const date = due.slice(8, 10) + '/' + due.slice(5, 7) + (Math.abs(days) > 180 ? '/' + due.slice(2, 4) : '')

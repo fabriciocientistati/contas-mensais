@@ -67,7 +67,7 @@
 .space-list button[aria-pressed='true'],
 .space-list button:hover:not(.link) {
   border-color: #83cbb7;
-  background: #f1faf7;
+  background: light-dark(#f1faf7, var(--green-soft));
 }
 .space-list button > svg,
 .space-icon {
@@ -94,7 +94,7 @@
   width: 39px;
   height: 39px;
   border-radius: 12px;
-  background: #e7f5f0;
+  background: light-dark(#e7f5f0, var(--green-soft));
 }
 .space-list .link {
   margin-top: 8px;
@@ -111,8 +111,8 @@
   border-radius: 20px;
   justify-content: center;
   font-weight: 650;
-  background: #dff3ed;
-  color: #066750;
+  background: light-dark(#dff3ed, var(--green-soft));
+  color: light-dark(#066750, var(--accent));
 }
 .bell b {
   position: absolute;
@@ -214,16 +214,16 @@
   border-radius: 12px;
   padding: 12px 14px;
   text-align: left;
-  --tone: #465c74;
-  background: #f1f5fa;
+  --tone: light-dark(#465c74, var(--muted));
+  background: light-dark(#f1f5fa, var(--soft));
 }
 .agenda-tiles .overdue {
-  --tone: #ae383b;
-  background: #fdf2f1;
+  --tone: light-dark(#ae383b, var(--red));
+  background: light-dark(#fdf2f1, var(--red-soft));
 }
 .agenda-tiles .today {
-  --tone: #945813;
-  background: #fff7e9;
+  --tone: light-dark(#945813, var(--amber-ink));
+  background: light-dark(#fff7e9, var(--amber-soft));
 }
 .agenda-tiles button:hover,
 .agenda-tiles button[aria-pressed='true'] {
@@ -312,7 +312,7 @@
   min-height: 39px;
 }
 .inbox-scroll .due-row > .btn:hover {
-  background: #ebf8f3;
+  background: light-dark(#ebf8f3, var(--green-soft));
   border-color: #8ac5b3;
 }
 .inbox-scroll .due-info strong {
@@ -338,7 +338,7 @@
   font-size: 0.77rem;
   font-weight: 540;
   padding: 8px 12px;
-  color: #526371;
+  color: light-dark(#526371, var(--muted));
   background: var(--soft);
   border-radius: 9px;
 }
@@ -354,11 +354,11 @@
 .event-row > svg {
   width: 36px;
   height: 17px;
-  color: #8191a1;
+  color: light-dark(#8191a1, var(--muted));
 }
 .event-row .icon-btn {
   color: var(--accent);
-  background: #eaf7f2;
+  background: light-dark(#eaf7f2, var(--green-soft));
 }
 .event-main {
   flex: 1;
@@ -445,7 +445,7 @@
 .notice-prefs input[type='checkbox']:before {
   content: '';
   display: block;
-  background: white;
+  background: var(--surface);
   border-radius: 50%;
   width: 17px;
   height: 17px;
@@ -520,7 +520,7 @@
     font-size: 0.78rem;
   }
   .inbox-scroll .due-row > .tag {
-    font-size: 0.655rem;
+    font-size: 0.75rem;
     padding: 2px 5px;
   }
   .inbox-scroll .due-info {

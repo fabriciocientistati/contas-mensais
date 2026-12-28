@@ -1,6 +1,7 @@
 using ContasMensais.API.Authorization;
 using ContasMensais.API.DbContext;
 using ContasMensais.API.Finance;
+using ContasMensais.API.Planning;
 using Microsoft.EntityFrameworkCore;
 using static ContasMensais.API.Authorization.AccessEndpoints;
 
@@ -57,8 +58,8 @@ internal static partial class InApp
             ?? new DueSchedule { Version = 0 };
         var scheduledDates = schedule.InApp ? schedule.Dates(today) : [];
         var scheduled = scheduledDates.Length == 0 ? 0
-            : await expenses.CountAsync(e => scheduledDates.Contains(e.DueDate), ct);
-        var totals = await expenses.Where(e => e.DueDate <= end).GroupBy(_ => 1).Select(g => new
+            : await FinanceModule.GroupPayments(expenses.Where(e => scheduledDates.Contains(e.DueDate))).CountAsync(ct);
+        var totals = await FinanceModule.GroupPayments(expenses.Where(e => e.DueDate <= end)).GroupBy(_ => 1).Select(g => new
         {
             Overdue = g.Count(e => e.DueDate < today),
             DueToday = g.Count(e => e.DueDate == today),
@@ -93,7 +94,7 @@ internal static partial class InApp
 
         var offset = (page - 1) * pageSize;
         int total;
-        List<Entry> agenda = [];
+        IEnumerable<object> agenda = [];
         IEnumerable<object> activities = [];
         if (tab == "agenda")
         {
@@ -106,8 +107,25 @@ internal static partial class InApp
                 "scheduled" => expenses.Where(e => scheduledDates.Contains(e.DueDate)),
                 _ => expenses
             };
-            total = await query.CountAsync(ct);
-            agenda = await query.OrderBy(e => e.DueDate).ThenBy(e => e.Id).Skip(offset).Take(pageSize).ToListAsync(ct);
+            var payments = FinanceModule.GroupPayments(query);
+            total = await payments.CountAsync(ct);
+            var rows = await payments.OrderBy(e => e.DueDate).ThenBy(e => e.Id).ThenBy(e => e.Invoice)
+                .Skip(offset).Take(pageSize).ToListAsync(ct);
+            var cardIds = rows.Where(r => r.Invoice).Select(r => r.Id).Distinct().ToArray();
+            var entryIds = rows.Where(r => !r.Invoice).Select(r => r.Id).ToArray();
+            var cards = await db.Set<Card>().AsNoTracking().Where(c => c.OwnerId == owner && cardIds.Contains(c.Id))
+                .ToDictionaryAsync(c => c.Id, c => c.Name, ct);
+            var entries = await expenses.Where(e => entryIds.Contains(e.Id)).ToDictionaryAsync(e => e.Id, ct);
+            agenda = rows.Select(r =>
+            {
+                var entry = r.Invoice ? null : entries.GetValueOrDefault(r.Id);
+                return new
+                {
+                    r.Id, r.Invoice, r.DueDate, r.AmountCents,
+                    Description = r.Invoice ? cards.GetValueOrDefault(r.Id, "Cartão") : entry?.Description,
+                    Entry = entry
+                };
+            }).Where(r => r.Invoice || r.Entry != null);
         }
         else
         {

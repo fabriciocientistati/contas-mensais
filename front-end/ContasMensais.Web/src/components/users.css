@@ -115,8 +115,8 @@
 .u-message,
 .u-code {
   border-radius: 12px;
-  background: #eef7f4;
-  color: #20594c;
+  background: light-dark(#eef7f4, var(--green-soft));
+  color: light-dark(#20594c, var(--accent));
   line-height: 1.6;
   padding: 14px;
   font-size: 0.885rem;
@@ -153,7 +153,7 @@
   overflow-wrap: anywhere;
 }
 .u-house-invite {
-  background: #eef7f4;
+  background: light-dark(#eef7f4, var(--green-soft));
   border-radius: 14px;
   padding: 18px;
   justify-content: space-between;
@@ -169,11 +169,11 @@
   width: 42px;
   height: 42px;
   border-radius: 12px;
-  background: #e4f5ee;
+  background: light-dark(#e4f5ee, var(--green-soft));
   color: var(--accent);
 }
 .u-house-invite .u-space-icon {
-  background: white;
+  background: var(--surface);
 }
 .u-space-icon svg {
   width: 22px;
@@ -220,7 +220,7 @@
   gap: 8px;
   font-size: 0.82rem;
   font-weight: 560;
-  color: #354857;
+  color: light-dark(#354857, var(--muted));
 }
 .u-permissions legend {
   padding: 0;
@@ -238,7 +238,7 @@
   font-weight: 430;
 }
 .u-permissions label:has(input:checked) {
-  background: #eef7f4;
+  background: light-dark(#eef7f4, var(--green-soft));
   border-color: #aadccc;
 }
 .u-permissions input[type='radio'] {

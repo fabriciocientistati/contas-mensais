@@ -1,5 +1,9 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
 using ContasMensais.API.Authorization;
 using ContasMensais.API.DbContext;
+using ContasMensais.API.Planning;
 using Microsoft.EntityFrameworkCore;
 
 namespace ContasMensais.API.Finance;
@@ -10,14 +14,9 @@ public static partial class FinanceModule
     private static IQueryable<Entry> Entries(AppDbContext db, Guid owner) =>
         db.Set<Entry>().Where(e => e.OwnerId == owner);
 
-    public static IQueryable<Entry> Filter(IQueryable<Entry> entries, DateOnly today, string? q,
+    public static IQueryable<Entry> Filter(IQueryable<Entry> entries, DateOnly today,
         string? kind, string? status, Guid? categoryId, Guid? walletId, string? paymentMode = null, Guid? cardId = null)
     {
-        if (!string.IsNullOrWhiteSpace(q))
-        {
-            var term = q.Trim().ToLowerInvariant();
-            entries = entries.Where(e => e.Description.ToLower().Contains(term));
-        }
         if (!string.IsNullOrEmpty(kind)) entries = entries.Where(e => e.Kind == kind);
         if (categoryId.HasValue) entries = entries.Where(e => e.CategoryId == categoryId);
         if (walletId.HasValue) entries = entries.Where(e => (e.PaidWalletId ?? e.WalletId) == walletId);
@@ -41,9 +40,42 @@ public static partial class FinanceModule
         };
     }
 
+    private static readonly Regex StatementLocation = new(@"\s+\.[\p{L}\d][\p{L}\d .'-]{2,32}\s+(?:BRA|BR)\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static string SearchText(string value)
+    {
+        var normalized = value.Normalize(NormalizationForm.FormD);
+        return string.Concat(normalized.Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark))
+            .ToLowerInvariant();
+    }
+
+    private static string MerchantName(string description)
+    {
+        var location = StatementLocation.Match(description);
+        if (!location.Success || location.Index < 2) return description;
+        var name = Regex.Replace(description[..location.Index].Trim(), @"([\p{Ll}])([\p{Lu}](?=\p{Ll}))", "$1 $2");
+        name = Regex.Replace(name, @"(\p{Lu})(\p{Lu}\p{Ll})", "$1 $2");
+        name = Regex.Replace(name, @"\bcomercioe?\b", "Comércio", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        return Regex.Replace(name, @"\s{2,}", " ");
+    }
+
+    internal static async Task<IQueryable<Entry>> SearchEntries(IQueryable<Entry> entries, string? q, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(q)) return entries;
+        var term = SearchText(q.Trim());
+        if (term.Length == 0) return entries.Where(_ => false);
+
+        // Apply the scoped filters first and read each description only once, even for installments.
+        var descriptions = await entries.Select(e => e.Description).Distinct().ToListAsync(ct);
+        var matches = descriptions.Where(d => SearchText(d).Contains(term, StringComparison.Ordinal) ||
+            SearchText(MerchantName(d)).Contains(term, StringComparison.Ordinal)).ToArray();
+        return matches.Length == 0 ? entries.Where(_ => false) : entries.Where(e => matches.Contains(e.Description));
+    }
+
     private static async Task<IResult> ListEntries(HttpContext ctx, AppDbContext db, int ano, int mes,
         string? q, string? kind, string? status, Guid? categoryId, Guid? walletId, string? paymentMode, Guid? cardId,
-        int page = 1, int pageSize = 50)
+        int page = 1, int pageSize = 50, bool grouped = false, DateOnly? dueDate = null, bool includeCancelled = true)
     {
         if (!Period(ano, mes) || q?.Length > 180 || page is < 1 or > 1_000_000 || pageSize is < 1 or > 200 ||
             kind is not (null or "" or "receita" or "despesa") ||
@@ -52,14 +84,48 @@ public static partial class FinanceModule
             return Invalid("Confira o período, a paginação e os filtros.");
         var start = new DateOnly(ano, mes, 1);
         var end = start.AddMonths(1);
-        var entries = Filter(Entries(db, FinanceAccess.Owner(ctx)).AsNoTracking()
-            .Where(e => e.DueDate >= start && e.DueDate < end), Today(ctx), q, kind, status, categoryId, walletId, paymentMode, cardId);
+        var owner = FinanceAccess.Owner(ctx);
+        var entries = Filter(Entries(db, owner).AsNoTracking()
+            .Where(e => e.DueDate >= start && e.DueDate < end), Today(ctx), kind, status, categoryId, walletId, paymentMode, cardId);
+        if (dueDate is DateOnly due) entries = entries.Where(e => e.DueDate == due);
+        if (!includeCancelled) entries = entries.Where(e => !e.Cancelled);
+        entries = await SearchEntries(entries, q, ctx.RequestAborted);
         var totals = await entries.GroupBy(_ => 1).Select(g => new
         {
             Total = g.Count(),
             Income = g.Sum(e => !e.Cancelled && e.Kind == "receita" ? e.AmountCents : 0L),
             Expense = g.Sum(e => !e.Cancelled && e.Kind == "despesa" ? e.AmountCents : 0L)
         }).SingleOrDefaultAsync();
+        if (grouped)
+        {
+            var groups = entries.GroupBy(e => new { Id = e.CardId ?? e.Id, Invoice = e.CardId.HasValue, e.DueDate });
+            var groupCount = await groups.CountAsync();
+            var headers = await groups.Select(g => new
+            {
+                g.Key.Id, g.Key.Invoice, g.Key.DueDate,
+                Count = g.Count(),
+                Open = g.Count(e => !e.Cancelled && e.PaidDate == null),
+                Paid = g.Count(e => !e.Cancelled && e.PaidDate != null),
+                AmountCents = g.Sum(e => e.Cancelled ? 0L : e.AmountCents)
+            }).OrderBy(g => g.DueDate).ThenBy(g => g.Id).ThenBy(g => g.Invoice)
+                .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
+            var singles = headers.Where(h => !h.Invoice).Select(h => h.Id).ToArray();
+            var cardIds = headers.Where(h => h.Invoice).Select(h => h.Id).Distinct().ToArray();
+            var itemsById = await entries.Where(e => singles.Contains(e.Id)).ToDictionaryAsync(e => e.Id);
+            var cards = await db.Set<Card>().Where(c => c.OwnerId == owner && cardIds.Contains(c.Id))
+                .ToDictionaryAsync(c => c.Id, c => c.Name);
+            var rows = headers.Select(h => new
+            {
+                h.Id, h.Invoice, h.DueDate, h.Count, h.Open, h.Paid, h.AmountCents,
+                CardName = h.Invoice ? cards.GetValueOrDefault(h.Id, "Cartão") : null,
+                Entry = h.Invoice ? null : itemsById.GetValueOrDefault(h.Id)
+            }).Where(h => h.Invoice || h.Entry != null);
+            return Results.Ok(new
+            {
+                rows, groupCount, total = totals?.Total ?? 0,
+                incomeCents = totals?.Income ?? 0L, expenseCents = totals?.Expense ?? 0L
+            });
+        }
         var items = await entries.OrderBy(e => e.DueDate).ThenBy(e => e.Id)
             .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
         return Results.Ok(new

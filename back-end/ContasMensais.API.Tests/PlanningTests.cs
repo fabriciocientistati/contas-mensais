@@ -39,6 +39,47 @@ public sealed class PlanningTests
         Assert.Equal(DateOnly.Parse(expected), PlanningModule.InvoiceDate(DateOnly.Parse(date), close, due, offset));
 
     [Fact]
+    public async Task ClassificacaoEmLoteValidaVersoesEAtualizaParcelasPagasEFuturas()
+    {
+        await using var api = new ApiPrivadaFactory();
+        await api.InicializarAsync();
+        using var client = await api.EntrarAsync(ApiPrivadaFactory.Dono);
+        var (walletId, categoryId) = await Setup(client);
+        var card = await Post(client, "/cartoes", new
+        {
+            requestId = Guid.NewGuid(), name = "Lote", limitCents = 50000,
+            closingDay = 10, dueDay = 15, walletId
+        });
+        var cardId = card.GetProperty("id").GetGuid();
+        await Post(client, $"/cartoes/{cardId}/compras", new
+        {
+            requestId = Guid.NewGuid(), description = "Loja de teste", purchaseDate = "2025-01-03",
+            amountCents = 1000, count = 2, defaultToOther = true
+        });
+        await Post(client, $"/cartoes/{cardId}/faturas/2025-01-15/pagar",
+            new { requestId = Guid.NewGuid(), date = "2025-01-15", version = 2, walletId });
+        var entries = "/lancamentos" + Month;
+        var original = Assert.Single((await client.GetFromJsonAsync<JsonElement>(entries)).GetProperty("items").EnumerateArray());
+        var id = original.GetProperty("id").GetGuid();
+        var version = original.GetProperty("version").GetInt32();
+        var route = "/lancamentos/classificar";
+        var input = new { requestId = Guid.NewGuid(), categoryId, items = new[] { new { id, version } } };
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(route,
+            input with { requestId = Guid.NewGuid(), items = new[] { new { id, version = version - 1 } } })).StatusCode);
+        var result = await Post(client, route, input);
+        Assert.Equal(2, result.GetProperty("updated").GetInt32());
+        Assert.Equal(2, (await Post(client, route, input)).GetProperty("updated").GetInt32());
+        foreach (var month in new[] { 1, 2 })
+        {
+            var rows = await client.GetFromJsonAsync<JsonElement>($"/lancamentos?ano=2025&mes={month}");
+            var entry = Assert.Single(rows.GetProperty("items").EnumerateArray());
+            Assert.Equal(categoryId, entry.GetProperty("categoryId").GetGuid());
+            Assert.Equal(500, entry.GetProperty("amountCents").GetInt32());
+            if (month == 1) Assert.Equal("2025-01-15", entry.GetProperty("paidDate").GetString());
+        }
+    }
+
+    [Fact]
     public async Task VisaoDoCartaoSomaProximoVencimentoEParcelasDosMesesSeguintes()
     {
         await using var api = new ApiPrivadaFactory();
@@ -470,6 +511,53 @@ public sealed class PlanningTests
         (await a.PutAsJsonAsync("/lembretes", new { requestId = Guid.NewGuid(), enabled = true, daysBefore = 3, version = 0 })).EnsureSuccessStatusCode();
         Assert.Single((await a.GetFromJsonAsync<JsonElement>("/lembretes")).GetProperty("items").EnumerateArray());
         Assert.Empty((await b.GetFromJsonAsync<JsonElement>("/lembretes")).GetProperty("items").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task BuscaAceitaNomeExibidoEOriginalEAgrupaPendenciasPorFatura()
+    {
+        await using var api = new ApiPrivadaFactory();
+        await api.InicializarAsync();
+        using var client = await api.EntrarAsync(ApiPrivadaFactory.Dono);
+        var (walletId, categoryId) = await Setup(client);
+        var card = await Post(client, "/cartoes", new
+        {
+            requestId = Guid.NewGuid(), name = "Cartão teste", limitCents = 50000,
+            closingDay = 10, dueDay = 15, walletId
+        });
+        var cardId = card.GetProperty("id").GetGuid();
+        const string original = "KelluSComercioE .VARZEA GRA BRA";
+        foreach (var description in new[] { original, "Outra loja" })
+            await Post(client, $"/cartoes/{cardId}/compras", new
+            {
+                requestId = Guid.NewGuid(), description, purchaseDate = "2025-01-03", amountCents = 589,
+                count = 1, categoryId
+            });
+
+        foreach (var term in new[] { "Comércio", "KelluS Comércio", "KelluSComercioE" })
+        {
+            var query = Month + "&q=" + Uri.EscapeDataString(term);
+            var data = await client.GetFromJsonAsync<JsonElement>("/lancamentos" + query);
+            var match = Assert.Single(data.GetProperty("items").EnumerateArray());
+            Assert.Equal(original, match.GetProperty("description").GetString());
+            var grouped = await client.GetFromJsonAsync<JsonElement>("/lancamentos" + query + "&grouped=true");
+            var header = Assert.Single(grouped.GetProperty("rows").EnumerateArray());
+            Assert.Equal(589, header.GetProperty("amountCents").GetInt64());
+        }
+        var csv = await client.GetStringAsync("/lancamentos/exportar/csv" + Month + "&q=" + Uri.EscapeDataString("Comércio"));
+        Assert.Contains(original, csv);
+        Assert.DoesNotContain("Outra loja", csv);
+
+        using var save = await client.PutAsJsonAsync("/lembretes", new
+        {
+            requestId = Guid.NewGuid(), enabled = true, daysBefore = 3, version = 0
+        });
+        save.EnsureSuccessStatusCode();
+        var pending = await client.GetFromJsonAsync<JsonElement>("/lembretes");
+        var invoice = Assert.Single(pending.GetProperty("items").EnumerateArray());
+        Assert.True(invoice.GetProperty("invoice").GetBoolean());
+        Assert.Equal("Cartão teste", invoice.GetProperty("description").GetString());
+        Assert.Equal(1178, invoice.GetProperty("amountCents").GetInt64());
     }
 
     [Fact]

@@ -194,7 +194,7 @@ internal static class MailEndpoints
             $"Seu código de confirmação é {code}.\n\n{notice}",
             $"""
              <html lang="pt-BR"><body style="font-family:Arial,sans-serif;color:#183631">
-             <h2>Contas Mensais</h2><p>Use este código em Planejamento para confirmar seu e-mail.</p>
+             <h2>Contas Mensais</h2><p>Use este código em Configurações, Avisos, para confirmar seu e-mail.</p>
              <p style="font-size:28px;letter-spacing:4px;color:#08785f"><strong>{code}</strong></p>
              <p>{notice}</p></body></html>
              """, Guid.NewGuid().ToString("N"), ct);

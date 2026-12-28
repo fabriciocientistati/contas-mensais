@@ -1,3 +1,4 @@
+import { merchantDisplay } from '../merchantDisplay'
 import { useEffect, useState, type FormEvent } from 'react'
 import {
   ArrowUpRight,
@@ -390,7 +391,7 @@ export default function FormularioNovaConta({
       {e && !form && (
         <div className="entry-summary">
           <div>
-            <h3>{e.description}</h3>
+            <h3>{merchantDisplay(e.description)}</h3>
             <span className="caption">
               {income ? 'Receita' : 'Despesa'} · {dateLabel(e.dueDate)} · {statusLabel(e, s.today)}
             </span>
@@ -401,6 +402,12 @@ export default function FormularioNovaConta({
       {mode === 'view' && e ? (
         <>
           <dl className="facts">
+            {merchantDisplay(e.description) !== e.description && (
+              <>
+                <dt>Descrição original</dt>
+                <dd>{e.description}</dd>
+              </>
+            )}
             <dt>Categoria</dt>
             <dd>{s.categories.find((c) => c.id === e.categoryId)?.name ?? 'Sem categoria'}</dd>
             <dt>Conta financeira</dt>
@@ -558,14 +565,18 @@ export default function FormularioNovaConta({
             )}
             {form && (
               <>
-                <div className="segmented span2">
+                <div className="segmented span2" role="group" aria-label="Tipo de lançamento">
                   {(['despesa', 'receita'] as const).map((t) => (
                     <button
                       type="button"
                       key={t}
                       disabled={!!e?.seriesId}
                       aria-pressed={kind === t}
-                      onClick={() => setKind(t)}
+                      onClick={() => {
+                        if (kind === t) return
+                        setKind(t)
+                        setRequestId(crypto.randomUUID())
+                      }}
                     >
                       {t === 'despesa' ? <ArrowUpRight /> : <ArrowDownLeft />}
                       {t === 'despesa' ? 'Despesa' : 'Receita'}
@@ -620,206 +631,227 @@ export default function FormularioNovaConta({
                     ))}
                   </select>
                 </label>
-                {wallet}
-                {household &&
-                  !income &&
-                  (peopleError ? (
-                    <p className="muted span2">Não foi possível carregar os responsáveis.</p>
-                  ) : (
-                    <label className="field">
-                      Responsável
-                      <select
-                        value={assignee ?? responsibility?.userId ?? ''}
-                        disabled={!people || busy}
-                        onChange={(event) => setAssignee(event.target.value)}
-                      >
-                        <option value="">
-                          {responsibility?.unavailable && assignee === undefined
-                            ? 'Pessoa sem acesso ao espaço'
-                            : 'Sem responsável'}
-                        </option>
-                        {people?.map((person) => (
-                          <option key={person.id} value={person.id}>
-                            {person.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  ))}
-                {!income && (!e || paymentCodes) && (
-                  <details className="span2" open={!!(paymentCodes?.boleto || paymentCodes?.pix)}>
-                    <summary>
-                      <Copy /> Códigos para pagamento
-                    </summary>
-                    <div className="payment-actions">
-                      {repeat && (
-                        <p className="muted">Os códigos ficam vinculados somente à primeira ocorrência.</p>
-                      )}
-                      {e?.seriesId && (
-                        <p className="muted">Os códigos ficam vinculados somente a esta ocorrência.</p>
-                      )}
-                      <label className="field">
-                        Linha digitável ou número do código de barras
-                        <input
-                          name="boleto"
-                          type="text"
-                          inputMode="numeric"
-                          autoComplete="off"
-                          maxLength={96}
-                          value={boletoInput}
-                          onChange={(event) => setBoleto(event.target.value)}
-                        />
-                      </label>
-                      <label className="field">
-                        Pix Copia e Cola
-                        <textarea
-                          name="pix"
-                          rows={2}
-                          autoComplete="off"
-                          maxLength={1024}
-                          value={pixInput}
-                          onChange={(event) => setPix(event.target.value)}
-                        />
-                      </label>
-                      {amountsDisagree && (
-                        <p className="muted" role="status">
-                          O boleto e o Pix informam valores diferentes. Escolha o valor da cobrança que você
-                          vai pagar.
-                        </p>
-                      )}
-                      {((pixDetails.description && pixDetails.description !== description) ||
-                        dueMismatch ||
-                        (!split &&
-                          ((boletoAmount && boletoAmount !== money) ||
-                            (pixAmount && pixAmount !== money)))) && (
-                        <div className="actions">
-                          {pixDetails.description && pixDetails.description !== description && (
-                            <button
-                              className="btn small"
-                              type="button"
-                              onClick={() => {
-                                setDescription(pixDetails.description)
-                                setRequestId(crypto.randomUUID())
-                              }}
-                            >
-                              Usar mensagem do Pix
-                            </button>
-                          )}
-                          {(['Boleto', 'Pix'] as const).map((label) => {
-                            const cents = label === 'Boleto' ? boletoAmount : pixAmount
-                            if (split || !cents || cents === money) return null
-                            return (
-                              <button
-                                key={label}
-                                className="btn small"
-                                type="button"
-                                onClick={() => {
-                                  setAmount(moneyText(cents))
-                                  setRequestId(crypto.randomUUID())
-                                }}
-                              >
-                                Usar {brl(cents)} do {label}
-                              </button>
-                            )
-                          })}
-                          {dueMismatch && (
-                            <button
-                              className="btn small"
-                              type="button"
-                              onClick={() => {
-                                setDue(suggestedDue)
-                                setRequestId(crypto.randomUUID())
-                              }}
-                            >
-                              Usar vencimento {dateLabel(suggestedDue)} do {boletoDue ? 'boleto' : 'Pix'}
-                            </button>
-                          )}
-                        </div>
-                      )}
-                      {(boleto || pix) && !suggestedDue && !due && (
-                        <p className="muted">Informe o vencimento da cobrança.</p>
-                      )}
-                      {(boleto || pix) && !boletoAmount && !pixAmount && !money && (
-                        <p className="muted">O código não informa o valor. Preencha o valor da cobrança.</p>
-                      )}
-                    </div>
-                  </details>
-                )}
-                {form && codesError && (
-                  <p className="muted span2">Os códigos de pagamento estão indisponíveis no momento.</p>
-                )}
-                {!e && (
-                  <>
-                    <label className="field span2">
-                      Repetição
-                      <select value={repeat} onChange={(event) => setRepeat(event.target.value)}>
-                        <option value="">Uma vez</option>
-                        <option value="parcelada">Parcelar o valor total</option>
-                        <option value="recorrente">Repetir o valor todo mês</option>
-                      </select>
-                    </label>
-                    {split && (
-                      <>
+                <details
+                  className="span2 entry-more-options"
+                  open={e ? true : undefined}
+                  onInvalidCapture={(event) => {
+                    event.currentTarget.open = true
+                  }}
+                >
+                  <summary>Mais opções</summary>
+                  <div className="form-grid">
+                    {wallet}
+                    {household &&
+                      !income &&
+                      (peopleError ? (
+                        <p className="muted span2">Não foi possível carregar os responsáveis.</p>
+                      ) : (
                         <label className="field">
-                          Número de parcelas
-                          <input
-                            type="number"
-                            required
-                            min={2}
-                            max={360}
-                            value={count || ''}
-                            onChange={(event) => setCount(Number(event.target.value))}
-                          />
+                          Responsável
+                          <select
+                            value={assignee ?? responsibility?.userId ?? ''}
+                            disabled={!people || busy}
+                            onChange={(event) => setAssignee(event.target.value)}
+                          >
+                            <option value="">
+                              {responsibility?.unavailable && assignee === undefined
+                                ? 'Pessoa sem acesso ao espaço'
+                                : 'Sem responsável'}
+                            </option>
+                            {people?.map((person) => (
+                              <option key={person.id} value={person.id}>
+                                {person.name}
+                              </option>
+                            ))}
+                          </select>
                         </label>
-                        <div className="notice">
-                          {money >= count && count >= 2 ? (
-                            <>
-                              {money % count === 0
-                                ? count + ' parcelas de ' + brl(money / count) + '. '
-                                : (money % count) +
-                                  ' × ' +
-                                  brl(Math.ceil(money / count)) +
-                                  ' e ' +
-                                  (count - (money % count)) +
-                                  ' × ' +
-                                  brl(Math.floor(money / count)) +
-                                  '. '}
-                              {money % count === 0
-                                ? ''
-                                : money % count === 1
-                                  ? 'A primeira inclui o centavo restante.'
-                                  : 'As primeiras ' + (money % count) + ' incluem um centavo a mais.'}
-                            </>
-                          ) : (
-                            'Informe o total da compra.'
+                      ))}
+                    {!income && (!e || paymentCodes) && (
+                      <details className="span2" open={!!(paymentCodes?.boleto || paymentCodes?.pix)}>
+                        <summary>
+                          <Copy /> Códigos para pagamento
+                        </summary>
+                        <div className="payment-actions">
+                          {repeat && (
+                            <p className="muted">
+                              Os códigos ficam vinculados somente à primeira ocorrência.
+                            </p>
+                          )}
+                          {e?.seriesId && (
+                            <p className="muted">Os códigos ficam vinculados somente a esta ocorrência.</p>
+                          )}
+                          <label className="field">
+                            Linha digitável ou número do código de barras
+                            <input
+                              name="boleto"
+                              type="text"
+                              inputMode="numeric"
+                              autoComplete="off"
+                              maxLength={96}
+                              value={boletoInput}
+                              onChange={(event) => setBoleto(event.target.value)}
+                            />
+                          </label>
+                          <label className="field">
+                            Pix Copia e Cola
+                            <textarea
+                              name="pix"
+                              rows={2}
+                              autoComplete="off"
+                              maxLength={1024}
+                              value={pixInput}
+                              onChange={(event) => setPix(event.target.value)}
+                            />
+                          </label>
+                          {amountsDisagree && (
+                            <p className="muted" role="status">
+                              O boleto e o Pix informam valores diferentes. Escolha o valor da cobrança que
+                              você vai pagar.
+                            </p>
+                          )}
+                          {((pixDetails.description && pixDetails.description !== description) ||
+                            dueMismatch ||
+                            (!split &&
+                              ((boletoAmount && boletoAmount !== money) ||
+                                (pixAmount && pixAmount !== money)))) && (
+                            <div className="actions">
+                              {pixDetails.description && pixDetails.description !== description && (
+                                <button
+                                  className="btn small"
+                                  type="button"
+                                  onClick={() => {
+                                    setDescription(pixDetails.description)
+                                    setRequestId(crypto.randomUUID())
+                                  }}
+                                >
+                                  Usar mensagem do Pix
+                                </button>
+                              )}
+                              {(['Boleto', 'Pix'] as const).map((label) => {
+                                const cents = label === 'Boleto' ? boletoAmount : pixAmount
+                                if (split || !cents || cents === money) return null
+                                return (
+                                  <button
+                                    key={label}
+                                    className="btn small"
+                                    type="button"
+                                    onClick={() => {
+                                      setAmount(moneyText(cents))
+                                      setRequestId(crypto.randomUUID())
+                                    }}
+                                  >
+                                    Usar {brl(cents)} do {label}
+                                  </button>
+                                )
+                              })}
+                              {dueMismatch && (
+                                <button
+                                  className="btn small"
+                                  type="button"
+                                  onClick={() => {
+                                    setDue(suggestedDue)
+                                    setRequestId(crypto.randomUUID())
+                                  }}
+                                >
+                                  Usar vencimento {dateLabel(suggestedDue)} do {boletoDue ? 'boleto' : 'Pix'}
+                                </button>
+                              )}
+                            </div>
+                          )}
+                          {(boleto || pix) && !suggestedDue && !due && (
+                            <p className="muted">Informe o vencimento da cobrança.</p>
+                          )}
+                          {(boleto || pix) && !boletoAmount && !pixAmount && !money && (
+                            <p className="muted">
+                              O código não informa o valor. Preencha o valor da cobrança.
+                            </p>
                           )}
                         </div>
+                      </details>
+                    )}
+                    {form && codesError && (
+                      <p className="muted span2">Os códigos de pagamento estão indisponíveis no momento.</p>
+                    )}
+                    {!e && (
+                      <>
+                        <label className="field span2">
+                          Repetição
+                          <select value={repeat} onChange={(event) => setRepeat(event.target.value)}>
+                            <option value="">Uma vez</option>
+                            <option value="parcelada">Parcelar o valor total</option>
+                            <option value="recorrente">Repetir o valor todo mês</option>
+                          </select>
+                        </label>
+                        {split && (
+                          <>
+                            <label className="field">
+                              Número de parcelas
+                              <input
+                                type="number"
+                                required
+                                min={2}
+                                max={360}
+                                value={count || ''}
+                                onChange={(event) => setCount(Number(event.target.value))}
+                              />
+                            </label>
+                            <div className="notice">
+                              {money >= count && count >= 2 ? (
+                                <>
+                                  {money % count === 0
+                                    ? count + ' parcelas de ' + brl(money / count) + '. '
+                                    : (money % count) +
+                                      ' × ' +
+                                      brl(Math.ceil(money / count)) +
+                                      ' e ' +
+                                      (count - (money % count)) +
+                                      ' × ' +
+                                      brl(Math.floor(money / count)) +
+                                      '. '}
+                                  {money % count === 0
+                                    ? ''
+                                    : money % count === 1
+                                      ? 'A primeira inclui o centavo restante.'
+                                      : 'As primeiras ' + (money % count) + ' incluem um centavo a mais.'}
+                                </>
+                              ) : (
+                                'Informe o total da compra.'
+                              )}
+                            </div>
+                          </>
+                        )}
+                        {repeat === 'recorrente' && (
+                          <label className="field span2">
+                            Repetir até (opcional)
+                            <input type="date" name="end" min={due} />
+                            <small>
+                              Sem data final, geramos mais 12 meses. Amplie o período em Lançamentos.
+                            </small>
+                          </label>
+                        )}
+                        <label className="check span2">
+                          <input
+                            type="checkbox"
+                            checked={paid}
+                            onChange={(ev) => setPaid(ev.target.checked)}
+                          />
+                          {repeat ? 'Primeira ocorrência já ' : 'Já '}
+                          {income ? 'recebida' : 'paga'}
+                        </label>
+                        {paid && (s.wallets.length ? paidDate : noWallet)}
                       </>
                     )}
-                    {repeat === 'recorrente' && (
-                      <label className="field span2">
-                        Repetir até (opcional)
-                        <input type="date" name="end" min={due} />
-                        <small>Sem data final, geramos mais 12 meses. Amplie o período em Lançamentos.</small>
+                    <details className="span2" open={!!e?.competence}>
+                      <summary>
+                        <CalendarDays />
+                        Competência opcional
+                      </summary>
+                      <label className="field">
+                        Data de referência
+                        <input name="competence" type="date" defaultValue={e?.competence ?? ''} />
                       </label>
-                    )}
-                    <label className="check span2">
-                      <input type="checkbox" checked={paid} onChange={(ev) => setPaid(ev.target.checked)} />
-                      {repeat ? 'Primeira ocorrência já ' : 'Já '}
-                      {income ? 'recebida' : 'paga'}
-                    </label>
-                    {paid && (s.wallets.length ? paidDate : noWallet)}
-                  </>
-                )}
-                <details className="span2" open={!!e?.competence}>
-                  <summary>
-                    <CalendarDays />
-                    Competência opcional
-                  </summary>
-                  <label className="field">
-                    Data de referência
-                    <input name="competence" type="date" defaultValue={e?.competence ?? ''} />
-                  </label>
+                    </details>
+                  </div>
                 </details>
               </>
             )}

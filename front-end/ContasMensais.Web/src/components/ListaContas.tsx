@@ -1,13 +1,21 @@
 import { useState, useEffect, useMemo } from 'react'
-import { Search, ChevronRight, ChevronLeft, Repeat2, SlidersHorizontal, Plus } from 'lucide-react'
-import { brl, dateLabel, errorMessage, statusLabel, type Entry, type ViewProps } from '../finance'
+import { Search, ChevronRight, ChevronLeft, SlidersHorizontal, Plus, X } from 'lucide-react'
+import { brl, errorMessage, type Entry, type ViewProps } from '../finance'
 import api from '../services/api'
 import { Loading, Modal } from '../ui'
 import { notify } from '../utils/notify'
 import Exchange from '../planning/Exchange'
-import { CategoryIcon } from './CategoryIcon'
+import { LedgerEntry, LedgerInvoice, type LedgerRow } from './LedgerRows'
+import './ledger.css'
 
-type Result = { items: Entry[]; total: number; incomeCents: number; expenseCents: number }
+type Result = {
+  rows: LedgerRow[]
+  groupCount: number
+  total: number
+  incomeCents: number
+  expenseCents: number
+}
+type LegacyResult = Omit<Result, 'rows' | 'groupCount'> & { items: Entry[] }
 type Props = ViewProps & {
   inspect: (e: Entry, quick?: boolean) => void
   initialCategory?: string
@@ -16,6 +24,19 @@ type Props = ViewProps & {
 }
 const pageSize = 20
 const empty = { q: '', status: '', kind: '', categoryId: '', walletId: '', paymentMode: '', cardId: '' }
+const statuses: Record<string, string> = {
+  aberto: 'Em aberto',
+  vencido: 'Vencidas',
+  pago: 'Liquidadas',
+  cancelado: 'Canceladas',
+}
+const kinds: Record<string, string> = { despesa: 'Despesas', receita: 'Receitas' }
+const paymentModes: Record<string, string> = {
+  parcelada: 'Parceladas',
+  'credito-avista': 'Crédito à vista',
+  'sem-cartao': 'Despesas sem cartão',
+}
+
 export default function ListaContas(props: Props) {
   const { summary: s, month, year, readOnly, refresh, inspect, create, initialCategory, offline } = props
   const [search, setSearch] = useState('')
@@ -27,6 +48,7 @@ export default function ListaContas(props: Props) {
   const [page, setPage] = useState(1)
   const [result, setResult] = useState<Result>()
   const [error, setError] = useState('')
+  const [advanced, setAdvanced] = useState(false)
   const [extend, setExtend] = useState(false)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
@@ -54,12 +76,20 @@ export default function ListaContas(props: Props) {
     if (offline) return
     let active = true
     api
-      .get<Result>('/lancamentos', { params: { ...params, page, pageSize } })
+      .get<Result | LegacyResult>('/lancamentos', { params: { ...params, page, pageSize, grouped: true } })
       .then(({ data }) => {
         if (!active) return
+        const view: Result =
+          'rows' in data
+            ? data
+            : {
+                ...data,
+                groupCount: data.total,
+                rows: data.items.map((entry) => ({ ...entry, invoice: false, entry })),
+              }
         setError('')
-        setResult(data)
-        if (page > 1 && !data.items.length) setPage(Math.max(1, Math.ceil(data.total / pageSize)))
+        setResult(view)
+        if (page > 1 && !view.rows.length) setPage(Math.max(1, Math.ceil(view.groupCount / pageSize)))
       })
       .catch((e) => {
         if (active) setError(errorMessage(e))
@@ -112,6 +142,37 @@ export default function ListaContas(props: Props) {
       setBusy(false)
     }
   }
+  const activeFilters = [
+    filters.kind,
+    filters.paymentMode,
+    filters.cardId,
+    filters.categoryId,
+    filters.walletId,
+  ].filter(Boolean).length
+  const chips: [keyof typeof empty, string | undefined][] = [
+    ['q', filters.q && 'Busca: ' + filters.q],
+    ['status', statuses[filters.status]],
+    ['kind', kinds[filters.kind]],
+    ['paymentMode', paymentModes[filters.paymentMode]],
+    [
+      'cardId',
+      filters.cardId && (cards.find((card) => card.id === filters.cardId)?.name ?? 'Cartão filtrado'),
+    ],
+    [
+      'categoryId',
+      filters.categoryId &&
+        (s.categories.find((c) => c.id === filters.categoryId)?.name ?? 'Categoria filtrada'),
+    ],
+    [
+      'walletId',
+      filters.walletId && (s.wallets.find((w) => w.id === filters.walletId)?.name ?? 'Conta filtrada'),
+    ],
+  ]
+  function clearFilters() {
+    setSearch('')
+    setFilters(empty)
+    turn(1)
+  }
   return (
     <section className="panel ledger">
       <div className="panel-head">
@@ -119,25 +180,20 @@ export default function ListaContas(props: Props) {
           <h2>Movimentações</h2>
           <p className="caption">Por data de vencimento</p>
         </div>
-        <div className="actions">
-          {!readOnly && (
-            <button
-              className="btn small"
-              onClick={() => {
-                setActionError('')
-                setExtend(true)
-                setRequestId(crypto.randomUUID())
-              }}
-            >
-              <Repeat2 />
-              Gerar recorrências
-            </button>
-          )}
-          {!offline && <Exchange {...props} filters={params} />}
-        </div>
+        {!offline && (
+          <Exchange
+            {...props}
+            filters={params}
+            generate={() => {
+              setActionError('')
+              setExtend(true)
+              setRequestId(crypto.randomUUID())
+            }}
+          />
+        )}
       </div>
       <div className="panel-body">
-        <fieldset className="filters" disabled={offline}>
+        <fieldset className="filters ledger-toolbar" disabled={offline}>
           <label className="search">
             <Search />
             <input
@@ -149,83 +205,118 @@ export default function ListaContas(props: Props) {
               onChange={(e) => setSearch(e.target.value)}
             />
           </label>
-          <select aria-label="Tipo" value={filters.kind} onChange={(e) => filter('kind', e.target.value)}>
-            <option value="">Todos os tipos</option>
-            <option value="despesa">Despesas</option>
-            <option value="receita">Receitas</option>
-          </select>
-          <select
-            aria-label="Forma de compra"
-            value={filters.paymentMode}
-            onChange={(e) => filter('paymentMode', e.target.value)}
-          >
-            <option value="">Todas as formas</option>
-            <option value="parcelada">Parceladas</option>
-            <option value="credito-avista">Crédito à vista</option>
-            <option value="sem-cartao">Despesas sem cartão</option>
-          </select>
-          <select
-            aria-label="Cartão"
-            value={filters.cardId}
-            disabled={filters.paymentMode === 'sem-cartao' || cardOptionsUnavailable}
-            onChange={(e) => filter('cardId', e.target.value)}
-          >
-            <option value="">{cardOptionsUnavailable ? 'Cartões indisponíveis' : 'Todos os cartões'}</option>
-            {cards.map(({ id, name }) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </select>
           <select
             aria-label="Situação"
             value={filters.status}
             onChange={(e) => filter('status', e.target.value)}
           >
             <option value="">Todas as situações</option>
-            <option value="aberto">Em aberto</option>
-            <option value="vencido">Vencidas</option>
-            <option value="pago">Liquidadas</option>
-            <option value="cancelado">Canceladas</option>
-          </select>
-          <select
-            aria-label="Categoria"
-            value={filters.categoryId}
-            onChange={(e) => filter('categoryId', e.target.value)}
-          >
-            <option value="">Categorias</option>
-            {s.categories.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
+            {Object.entries(statuses).map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
               </option>
             ))}
           </select>
-          <select
-            aria-label="Conta financeira"
-            value={filters.walletId}
-            onChange={(e) => filter('walletId', e.target.value)}
-          >
-            <option value="">Contas financeiras</option>
-            {s.wallets.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-          {Object.values(filters).some(Boolean) && (
-            <button
-              className="link"
-              onClick={() => {
-                setSearch('')
-                setFilters(empty)
-                turn(1)
-              }}
-            >
-              <SlidersHorizontal />
-              Limpar
-            </button>
-          )}
+          <button type="button" className="btn" onClick={() => setAdvanced(true)}>
+            <SlidersHorizontal /> Filtros{activeFilters ? ' (' + activeFilters + ')' : ''}
+          </button>
         </fieldset>
+        {chips.some(([, label]) => label) && (
+          <ul className="ledger-filter-chips" aria-label="Filtros ativos">
+            {chips.map(
+              ([key, label]) =>
+                label && (
+                  <li key={key}>
+                    <button
+                      type="button"
+                      disabled={offline}
+                      aria-label={'Remover filtro ' + label}
+                      onClick={() => {
+                        if (key === 'q') setSearch('')
+                        filter(key, '')
+                      }}
+                    >
+                      <span>{label}</span>
+                      <X aria-hidden="true" />
+                    </button>
+                  </li>
+                ),
+            )}
+          </ul>
+        )}
+        {advanced && (
+          <Modal title="Filtros de lançamentos" onClose={() => setAdvanced(false)}>
+            <fieldset className="filters ledger-advanced" disabled={offline}>
+              <select aria-label="Tipo" value={filters.kind} onChange={(e) => filter('kind', e.target.value)}>
+                <option value="">Todos os tipos</option>
+                {Object.entries(kinds).map(([id, name]) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Forma de compra"
+                value={filters.paymentMode}
+                onChange={(e) => filter('paymentMode', e.target.value)}
+              >
+                <option value="">Todas as formas</option>
+                {Object.entries(paymentModes).map(([id, name]) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Cartão"
+                value={filters.cardId}
+                disabled={filters.paymentMode === 'sem-cartao' || cardOptionsUnavailable}
+                onChange={(e) => filter('cardId', e.target.value)}
+              >
+                <option value="">
+                  {cardOptionsUnavailable ? 'Cartões indisponíveis' : 'Todos os cartões'}
+                </option>
+                {cards.map(({ id, name }) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Categoria"
+                value={filters.categoryId}
+                onChange={(e) => filter('categoryId', e.target.value)}
+              >
+                <option value="">Categorias</option>
+                {s.categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Conta financeira"
+                value={filters.walletId}
+                onChange={(e) => filter('walletId', e.target.value)}
+              >
+                <option value="">Contas financeiras</option>
+                {s.wallets.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </fieldset>
+            <div className="modal-footer">
+              <button className="btn" onClick={clearFilters}>
+                Limpar filtros
+              </button>
+              <button className="btn primary" onClick={() => setAdvanced(false)}>
+                Concluir
+              </button>
+            </div>
+          </Modal>
+        )}
         {error ? (
           <div role="alert" className="empty">
             {error}
@@ -248,76 +339,29 @@ export default function ListaContas(props: Props) {
                 Despesas <b>{brl(result.expenseCents)}</b>
               </span>
             </div>
-            {result.items.length ? (
+            {result.rows.length ? (
               <>
-                <div className="ledger-head">
-                  <span>Lançamento</span>
-                  <span>Conta financeira</span>
-                  <span>Vencimento</span>
-                  <span>Situação</span>
-                  <span>Valor</span>
-                  <span />
-                </div>
-                {result.items.map((e) => {
-                  const cat = s.categories.find((c) => c.id === e.categoryId)
-                  const income = e.kind === 'receita'
-                  const status = statusLabel(e, s.today)
-                  const quick = !e.paidDate && !e.cancelled && !readOnly && !e.cardId
-                  return (
-                    <div className={'ledger-line' + (e.cancelled ? ' cancelled' : '')} key={e.id}>
-                      <button className="due-info" onClick={() => inspect(e)}>
-                        <CategoryIcon category={cat} income={income} card={!!e.cardId} />
-                        <span>
-                          <strong>{e.description}</strong>
-                          <small>
-                            {cat?.name ?? 'Sem categoria'}
-                            {e.cardId ? ' · Cartão' : ''}
-                            {e.installmentCount
-                              ? ' · ' + e.installment + '/' + e.installmentCount
-                              : e.seriesKind
-                                ? ' · Recorrente'
-                                : ''}
-                          </small>
-                        </span>
-                      </button>
-                      <span className="ledger-wallet">
-                        {s.wallets.find((w) => w.id === (e.paidWalletId ?? e.walletId))?.name ?? '—'}
-                      </span>
-                      <span className="ledger-date">{dateLabel(e.dueDate)}</span>
-                      <span
-                        className={
-                          'tag ' +
-                          (e.paidDate
-                            ? 'green'
-                            : status === 'Vencida'
-                              ? 'red'
-                              : status === 'Hoje'
-                                ? 'amber'
-                                : '')
-                        }
-                      >
-                        {status}
-                      </span>
-                      <strong className={income ? 'positive' : ''}>
-                        {income ? '+ ' : '− '}
-                        {brl(e.amountCents)}
-                      </strong>
-                      {quick ? (
-                        <button className="btn small" onClick={() => inspect(e, true)}>
-                          {income ? 'Receber' : 'Pagar'}
-                        </button>
-                      ) : (
-                        <button
-                          className="icon-btn"
-                          aria-label={'Detalhes de ' + e.description}
-                          onClick={() => inspect(e)}
-                        >
-                          <ChevronRight />
-                        </button>
-                      )}
-                    </div>
-                  )
-                })}
+                {result.rows.map((row) =>
+                  row.invoice ? (
+                    <LedgerInvoice
+                      key={row.id + row.dueDate}
+                      invoice={row}
+                      filters={params}
+                      summary={s}
+                      inspect={inspect}
+                      readOnly={readOnly}
+                      offline={offline}
+                    />
+                  ) : (
+                    <LedgerEntry
+                      key={row.id}
+                      entry={row.entry}
+                      summary={s}
+                      inspect={inspect}
+                      readOnly={readOnly}
+                    />
+                  ),
+                )}
                 <div className="pagination">
                   <span>Cancelados ficam fora dos subtotais.</span>
                   <button
@@ -329,12 +373,12 @@ export default function ListaContas(props: Props) {
                     <ChevronLeft />
                   </button>
                   <span>
-                    {page} de {Math.ceil(result.total / pageSize)}
+                    {page} de {Math.ceil(result.groupCount / pageSize)}
                   </span>
                   <button
                     className="icon-btn"
                     aria-label="Próxima página"
-                    disabled={offline || page * pageSize >= result.total}
+                    disabled={offline || page * pageSize >= result.groupCount}
                     onClick={() => turn(page + 1)}
                   >
                     <ChevronRight />

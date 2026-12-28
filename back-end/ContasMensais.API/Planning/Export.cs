@@ -20,14 +20,15 @@ public static partial class PlanningModule
         int ano, int mes, string? q, string? kind, string? status, Guid? categoryId, Guid? walletId,
         string? paymentMode, Guid? cardId)
     {
-        if (format is not ("csv" or "pdf") || !ValidMonth(ano, mes) || !FinanceModule.ValidPaymentMode(paymentMode))
+        if (format is not ("csv" or "pdf") || !ValidMonth(ano, mes) || q?.Length > 180 || !FinanceModule.ValidPaymentMode(paymentMode))
             return Invalid("Confira o formato, o mês e a forma de compra.");
         var owner = FinanceAccess.Owner(ctx);
         var first = new DateOnly(ano, mes, 1);
         var end = first.AddMonths(1);
         var today = FinanceModule.Today(ctx);
         var month = db.Set<Entry>().AsNoTracking().Where(x => x.OwnerId == owner && x.DueDate >= first && x.DueDate < end);
-        var query = FinanceModule.Filter(month, today, q, kind, status, categoryId, walletId, paymentMode, cardId);
+        var query = await FinanceModule.SearchEntries(
+            FinanceModule.Filter(month, today, kind, status, categoryId, walletId, paymentMode, cardId), q, ctx.RequestAborted);
         var categories = await db.Set<Category>().Where(x => x.OwnerId == owner).ToDictionaryAsync(x => x.Id, x => x.Name);
         var wallets = await db.Set<Wallet>().Where(x => x.OwnerId == owner).ToDictionaryAsync(x => x.Id, x => x.Name);
         var items = new List<ReportRow>();

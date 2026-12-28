@@ -14,6 +14,7 @@ import api from '../services/api'
 import { Loading, Modal } from '../ui'
 import { notify } from '../utils/notify'
 import { CategoryIcon } from './CategoryIcon'
+import BatchCategories from './BatchCategories'
 type Editor =
   | { type: 'carteiras'; wallet?: Wallet }
   | { type: 'categorias'; category?: Category }
@@ -307,64 +308,82 @@ export default function Accounts(props: ViewProps) {
           {!s.wallets.length && <p className="muted">Nenhuma conta financeira cadastrada.</p>}
         </div>
       </section>
-      <div className="dash-grid">
-        <section className="panel">
-          <div className="panel-head">
-            <h2>Transferências no mês</h2>
-          </div>
-          <div className="panel-body">
-            {error ? (
-              <p role="alert" className="error-text">
-                {error}
-              </p>
-            ) : !moves ? (
-              <Loading />
-            ) : moves.length ? (
-              moves.map((t) => (
-                <div className="row" key={t.id}>
-                  <span>
-                    {s.wallets.find((w) => w.id === t.fromWalletId)?.name} →{' '}
-                    {s.wallets.find((w) => w.id === t.toWalletId)?.name}
-                    <small>{dateLabel(t.date)}</small>
-                  </span>
-                  <b>{brl(t.amountCents)}</b>
-                </div>
-              ))
-            ) : (
-              <div className="empty">Nenhuma transferência neste período.</div>
-            )}
-          </div>
-        </section>
-        <section className="panel">
-          <div className="panel-head">
-            <h2>Categorias</h2>
-            {!readOnly && (
-              <button className="btn small" onClick={() => setEdit({ type: 'categorias' })}>
-                <Plus />
-                Nova categoria
-              </button>
-            )}
-          </div>
-          <div className="panel-body">
-            {s.categories.map((category) => (
-              <div className="row" key={category.id}>
-                <CategoryIcon category={category} />
-                <span>{category.name}</span>
-                {!readOnly && (
-                  <button
-                    className="icon-btn"
-                    aria-label={'Editar ' + category.name}
-                    onClick={() => setEdit({ type: 'categorias', category })}
-                  >
-                    <Pencil />
-                  </button>
-                )}
+
+      <section className="panel">
+        <div className="panel-head">
+          <h2>Transferências no mês</h2>
+        </div>
+        <div className="panel-body">
+          {error ? (
+            <p role="alert" className="error-text">
+              {error}
+            </p>
+          ) : !moves ? (
+            <Loading />
+          ) : moves.length ? (
+            moves.map((t) => (
+              <div className="row" key={t.id}>
+                <span>
+                  {s.wallets.find((w) => w.id === t.fromWalletId)?.name} →{' '}
+                  {s.wallets.find((w) => w.id === t.toWalletId)?.name}
+                  <small>{dateLabel(t.date)}</small>
+                </span>
+                <b>{brl(t.amountCents)}</b>
               </div>
-            ))}
-          </div>
-        </section>
-      </div>
+            ))
+          ) : (
+            <div className="empty">Nenhuma transferência neste período.</div>
+          )}
+        </div>
+      </section>
+
       {edit && <AccountDialog {...props} edit={edit} onClose={() => setEdit(undefined)} />}
     </div>
+  )
+}
+
+export function Categories(props: ViewProps) {
+  const { summary: s, readOnly } = props
+  const [edit, setEdit] = useState<Editor>()
+  const [batch, setBatch] = useState(false)
+  const other = s.categories.find((c) => c.name.toLocaleLowerCase('pt-BR') === 'outros')
+  return (
+    <>
+      <section className="panel">
+        <div className="panel-head">
+          <h2>Categorias</h2>
+          {!readOnly && (
+            <button className="btn small" onClick={() => setEdit({ type: 'categorias' })}>
+              <Plus />
+              Nova categoria
+            </button>
+          )}
+        </div>
+        <div className="panel-body">
+          {!readOnly && other && s.categories.length > 1 && (
+            <button className="btn" onClick={() => setBatch(true)}>
+              Classificar gastos em Outros
+            </button>
+          )}
+          {s.categories.map((category) => (
+            <div className="row" key={category.id}>
+              <CategoryIcon category={category} />
+              <span>{category.name}</span>
+              {!readOnly && (
+                <button
+                  className="icon-btn"
+                  aria-label={'Editar ' + category.name}
+                  onClick={() => setEdit({ type: 'categorias', category })}
+                >
+                  <Pencil />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      </section>
+      {edit && <AccountDialog {...props} edit={edit} onClose={() => setEdit(undefined)} />}
+      {batch && other && <BatchCategories {...props} source={other} close={() => setBatch(false)} />}
+    </>
   )
 }

@@ -10,7 +10,7 @@ import {
   Plus,
   CircleHelp,
 } from 'lucide-react'
-import { brl, months, shortMonth, ym, type Budget, type Entry, type ViewProps } from '../finance'
+import { brl, months, ym, type Budget, type Entry, type ViewProps } from '../finance'
 import GraficoTotais from './GraficoTotais'
 import PaymentAgenda from './PaymentAgenda'
 import { Modal } from '../ui'
@@ -101,11 +101,11 @@ function Metrics({ summary: s, year, month }: ViewProps) {
           <span className="metric-icon">
             <ArrowUpRight />
           </span>
-          Despesas pagas
+          A pagar
         </div>
-        <strong>{value(s.paidCents)}</strong>
+        <strong>{value(s.payableCents)}</strong>
         <span>
-          A pagar <b>{value(s.payableCents)}</b>
+          Despesas pagas <b>{value(s.paidCents)}</b>
         </span>
       </section>
       <section className="panel metric forecast">
@@ -272,7 +272,7 @@ export default function Dashboard(props: Props) {
             <h2>Comece pelo seu saldo</h2>
             <p className="caption">Adicione uma conta financeira para registrar pagamentos e recebimentos.</p>
           </div>
-          <button className="btn primary" onClick={newWallet}>
+          <button className="btn" onClick={newWallet}>
             <Plus />
             Adicionar conta
           </button>
@@ -284,7 +284,7 @@ export default function Dashboard(props: Props) {
         <GraficoTotais {...props} onSelect={changeMonth} />
         <Spending {...props} />
       </div>
-      <div className="dash-grid">
+      {budgets.length > 0 && (
         <section className="panel">
           <div className="panel-head">
             <div>
@@ -296,66 +296,38 @@ export default function Dashboard(props: Props) {
             </button>
           </div>
           <div className="panel-body budget-rows">
-            {budgets.length ? (
-              budgets.slice(0, 5).map((item) => {
-                const cat = s.categories.find((c) => c.id === item.categoryId)
-                const pct = Math.round((item.spentCents * 100) / item.limitCents)
-                return (
-                  <button
-                    key={item.categoryId}
-                    className="limit-line"
-                    onClick={() => viewList(item.categoryId)}
-                  >
-                    <span>
-                      <b>{cat?.name}</b>
-                      <strong>
-                        {brl(item.spentCents)} <small>de {brl(item.limitCents)}</small>
-                      </strong>
+            {budgets.slice(0, 5).map((item) => {
+              const cat = s.categories.find((c) => c.id === item.categoryId)
+              const pct = Math.round((item.spentCents * 100) / item.limitCents)
+              return (
+                <button
+                  key={item.categoryId}
+                  className="limit-line"
+                  onClick={() => viewList(item.categoryId)}
+                >
+                  <span>
+                    <b>{cat?.name}</b>
+                    <strong>
+                      {brl(item.spentCents)} <small>de {brl(item.limitCents)}</small>
+                    </strong>
+                  </span>
+                  <span>
+                    <span className="track">
+                      <i
+                        style={{
+                          width: Math.min(100, pct) + '%',
+                          background: pct > 100 ? 'var(--red)' : pct >= 80 ? '#e99837' : cat?.color,
+                        }}
+                      />
                     </span>
-                    <span>
-                      <span className="track">
-                        <i
-                          style={{
-                            width: Math.min(100, pct) + '%',
-                            background: pct > 100 ? 'var(--red)' : pct >= 80 ? '#e99837' : cat?.color,
-                          }}
-                        />
-                      </span>
-                      <small>{pct}%</small>
-                    </span>
-                  </button>
-                )
-              })
-            ) : (
-              <button className="empty link" onClick={planning}>
-                {readOnly ? 'Nenhum limite definido.' : 'Defina seus limites por categoria'}
-                <ChevronRight />
-              </button>
-            )}
+                    <small>{pct}%</small>
+                  </span>
+                </button>
+              )
+            })}
           </div>
         </section>
-      </div>
-      <section className="panel">
-        <div className="panel-head">
-          <div>
-            <h2>Compromissos futuros</h2>
-            <p className="caption">Despesas em aberto após o mês selecionado</p>
-          </div>
-          <button className="link" onClick={planning}>
-            Ver planejamento <ChevronRight />
-          </button>
-        </div>
-        <div className="future">
-          {s.future.slice(0, 6).map((r) => (
-            <div key={r.month}>
-              <small>
-                {shortMonth(r.month)} {r.year}
-              </small>
-              <strong>{brl(r.amountCents)}</strong>
-            </div>
-          ))}
-        </div>
-      </section>
+      )}
     </div>
   )
 }
