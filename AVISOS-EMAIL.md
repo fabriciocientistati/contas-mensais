@@ -69,9 +69,11 @@ O serviço verifica a agenda a cada minuto enquanto a API está ativa. Garanta d
 4. Abra **Configurar envio**, escolha o horário, o intervalo de 0 a 30 dias e confirme em **Ativar envio diário**. O fuso vem de Configurações. Se a hora de hoje já tiver passado, o serviço poderá processar o resumo no próximo ciclo.
 5. Confira **Última atividade** e a caixa de entrada. Se o Gmail aceitou e a mensagem não aparece, confira spam, filtros e o endereço cadastrado. O código recebido valida o canal. A entrega do resumo precisa ser conferida separadamente em um dia com pendências.
 
-O resumo inclui somente despesas em aberto, vencidas, de hoje e dentro do intervalo, inclusive parcelas de cartão no vencimento da fatura. Receitas, despesas pagas e canceladas são excluídas. Exibe até 30 itens, priorizando hoje e os próximos vencimentos, seguidos pelos atrasos mais recentes. Após o processamento diário, novas despesas entram no próximo resumo. Se não houver despesas, o sistema registra a verificação sem enviar e-mail.
+O resumo inclui somente despesas em aberto, vencidas, de hoje e dentro do intervalo, inclusive parcelas de cartão no vencimento da fatura. Receitas, despesas pagas e canceladas são excluídas. As compras do mesmo cartão e vencimento formam uma fatura, e o e-mail separa contas avulsas de faturas, cada bloco com seu total. Exibe até 30 pagamentos: faturas, hoje e próximos vencimentos, seguidos pelos atrasos mais recentes. Os totais consideram todos. Após o processamento diário, novas despesas entram no próximo resumo. Se não houver despesas, o sistema registra a verificação sem enviar e-mail.
 
 O **histórico anterior** só entra mediante escolha do titular mapeado. Trata-se de um arquivo somente para leitura. Enquanto os registros antigos estiverem marcados como pendentes, podem continuar aparecendo. Desmarque a opção quando passar a controlar essas mesmas pendências no núcleo novo. O sistema não tenta combinar registros pelo nome.
+
+**Enviar agora** manda o resumo das contas vencidas e dos próximos sete dias. Em **Cartões**, **Enviar por e-mail** manda a fatura com todas as compras. Os dois aceitam somente endereços confirmados pela própria pessoa, esperam dois minutos para repetir o mesmo envio, param em 20 envios por pessoa a cada 24 horas e não alteram o controle do resumo diário. Essa contagem fica em memória e recomeça quando a API reinicia.
 
 ## 4. Se o envio parar
 

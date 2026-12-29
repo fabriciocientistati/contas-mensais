@@ -111,7 +111,7 @@ public sealed class GmailSenderTests
             var raw = json.RootElement.GetProperty("raw").GetString()!;
             Assert.Matches("^[A-Za-z0-9_-]+$", raw);
             var mime = Encoding.ASCII.GetString(WebEncoders.Base64UrlDecode(raw));
-            Assert.Contains($"From: {From}\r\nTo: {To}\r\n", mime);
+            Assert.Contains($"From: Contas Mensais <{From}>\r\nTo: {To}\r\n", mime);
             Assert.DoesNotContain("antigo@example.invalid", mime);
             Assert.DoesNotContain("Bcc:", mime);
             Assert.DoesNotContain("Cc:", mime);

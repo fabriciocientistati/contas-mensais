@@ -1,10 +1,11 @@
 import { merchantDisplay } from '../merchantDisplay'
 import { useEffect, useState, type FormEvent } from 'react'
-import { ChevronDown, CreditCard, Ellipsis, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { ChevronDown, CreditCard, Ellipsis, Mail, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { brl, dateLabel, errorMessage, moneyText, moneyToCents, months, type ViewProps } from '../finance'
 import api from '../services/api'
 import { Loading, Modal } from '../ui'
 import EditPurchase from './EditPurchase'
+import SendMail from './SendMail'
 import { useSubmission } from './useSubmission'
 import './planning.css'
 
@@ -80,6 +81,7 @@ export default function Cards({
   const [revision, setRevision] = useState(0)
   const [editor, setEditor] = useState<Editor>()
   const [purchaseEdit, setPurchaseEdit] = useState<{ card: Card; item: Item }>()
+  const [mailing, setMailing] = useState<{ card: Card; due: string }>()
   const [editedDueDay, setEditedDueDay] = useState('')
   const [moveInvoice, setMoveInvoice] = useState(false)
   function refreshCards() {
@@ -350,15 +352,24 @@ export default function Cards({
                             </div>
                             <strong>{brl(total)}</strong>
                             <p className="muted">Vence em {dateLabel(due)}</p>
-                            {!settled && !readOnly && (
+                            <div className="p-actions">
+                              {!settled && !readOnly && (
+                                <button
+                                  className={'btn small' + (due === firstOpenDue ? ' primary' : '')}
+                                  aria-label={'Pagar fatura de ' + dateLabel(due)}
+                                  onClick={() => open({ type: 'pay', card, due, total })}
+                                >
+                                  Pagar fatura
+                                </button>
+                              )}
                               <button
-                                className={'btn small' + (due === firstOpenDue ? ' primary' : '')}
-                                aria-label={'Pagar fatura de ' + dateLabel(due)}
-                                onClick={() => open({ type: 'pay', card, due, total })}
+                                className="btn small"
+                                aria-label={'Enviar por e-mail a fatura de ' + dateLabel(due)}
+                                onClick={() => setMailing({ card, due })}
                               >
-                                Pagar fatura
+                                <Mail /> Enviar por e-mail
                               </button>
-                            )}
+                            </div>
                           </div>
                         )
                       })}
@@ -527,6 +538,17 @@ export default function Cards({
             </section>
           )
         })}
+      {mailing && (
+        <SendMail
+          kind="fatura"
+          title="Enviar fatura por e-mail"
+          subtitle={mailing.card.name + ' · vencimento em ' + dateLabel(mailing.due)}
+          body={{ cardId: mailing.card.id, due: mailing.due }}
+          onClose={() => setMailing(undefined)}
+        >
+          O e-mail leva o total e a lista de compras desta fatura, com datas, parcelas e valores.
+        </SendMail>
+      )}
       {purchaseEdit && !readOnly && (
         <EditPurchase
           path={'/cartoes/' + purchaseEdit.card.id + '/compras/' + purchaseEdit.item.purchaseId}

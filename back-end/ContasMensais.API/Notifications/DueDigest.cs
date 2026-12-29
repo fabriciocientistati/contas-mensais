@@ -1,8 +1,8 @@
 using System.Globalization;
-using System.Net;
 using System.Text;
 using ContasMensais.API.DbContext;
 using ContasMensais.API.Finance;
+using ContasMensais.API.Planning;
 using Microsoft.EntityFrameworkCore;
 
 namespace ContasMensais.API.Notifications;
@@ -11,78 +11,124 @@ internal sealed record DueDigest(string Subject, string Text, string Html)
 {
     private const int MaxRows = 30;
     private static readonly CultureInfo Br = CultureInfo.GetCultureInfo("pt-BR");
-    private sealed record Item(string Name, DateOnly Due, decimal Amount, bool Archived);
+    /// <param name="Purchases">Quantidade de compras quando o pagamento é uma fatura de cartão.</param>
+    /// <param name="Code">Forma de pagamento com código salvo na conta. O código não vai no e-mail.</param>
+    private sealed record Item(string Name, DateOnly Due, decimal Amount, bool Archived = false, int Purchases = 0,
+        string Code = "");
 
     internal static async Task<DueDigest?> Build(AppDbContext db, Guid ownerId, DateOnly today, DateOnly through,
         bool includeLegacy, CancellationToken ct, DateOnly[]? dates = null, string? spaceName = null)
     {
         if (dates is { Length: 0 }) return null;
-        // O mês civil não limita o aviso. Uma pendência em janeiro pode vencer amanhã em dezembro.
-        var query = db.Set<Entry>().AsNoTracking()
-            .Where(e => e.OwnerId == ownerId && e.Kind == "despesa" && e.PaidDate == null &&
-                !e.Cancelled && e.DueDate <= through);
-        if (dates != null) query = query.Where(e => dates.Contains(e.DueDate));
-        var rows = await query
-            .OrderBy(e => e.DueDate < today).ThenBy(e => e.DueDate < today ? through : e.DueDate)
-            .ThenByDescending(e => e.DueDate).ThenBy(e => e.Id).Take(MaxRows + 1)
-            .Select(e => new { e.Description, e.DueDate, e.AmountCents }).ToListAsync(ct);
-        var items = rows.Select(r => new Item(r.Description, r.DueDate, r.AmountCents / 100m, false)).ToList();
-        if (includeLegacy) items.AddRange(await LegacyItems(db, today, through, ct, dates));
+        var items = await Payments(db, ownerId, through, dates, ct);
+        if (includeLegacy) items.AddRange(await LegacyItems(db, through, ct, dates));
         if (items.Count == 0) return null;
 
-        var sorted = items.OrderBy(x => x.Due < today)
-            .ThenBy(x => x.Due < today ? -x.Due.DayNumber : x.Due.DayNumber).Take(MaxRows);
+        // No limite de linhas entram as faturas, os próximos vencimentos e, por fim, os atrasos mais recentes.
+        var shown = items.OrderBy(x => x.Purchases == 0).ThenBy(x => x.Due < today)
+            .ThenBy(x => x.Due < today ? -x.Due.DayNumber : x.Due.DayNumber)
+            .ThenByDescending(x => x.Amount).Take(MaxRows).ToHashSet();
+        var total = Money(items.Sum(x => x.Amount));
+        var overdue = items.Count(x => x.Due < today);
+        var dueToday = items.Count(x => x.Due == today);
+        var upcoming = items.Count - overdue - dueToday;
+        var counts = string.Join(" · ", new[]
+        {
+            overdue == 0 ? "" : overdue == 1 ? "1 vencida" : $"{overdue} vencidas",
+            dueToday == 0 ? "" : dueToday == 1 ? "1 vence hoje" : $"{dueToday} vencem hoje",
+            upcoming == 0 ? "" : $"{upcoming} a vencer"
+        }.Where(x => x != ""));
+        var heading = dates == null ? $"Em aberto até {through:dd/MM/yyyy}" : "Total dos lembretes de hoje";
+
         var text = new StringBuilder();
         var html = new StringBuilder();
-        var heading = dates == null ? $"Despesas em aberto até {through:dd/MM/yyyy}" : "Lembretes de vencimento de hoje";
         text.AppendLine("Contas Mensais");
         if (spaceName != null) text.AppendLine(spaceName);
-        text.AppendLine(heading).AppendLine();
-        html.Append($$"""
-            <!doctype html><html lang="pt-BR"><head>
-            <meta name="viewport" content="width=device-width,initial-scale=1">
-            <style>@media(max-width:480px){main{padding:12px!important;margin:0!important}table{font-size:12px}td,th{padding:6px 3px!important}h1{font-size:17px!important} }</style>
-            </head><body style="margin:0;background:#f5f7fa;color:#172936;font:15px Arial,sans-serif">
-            <main style="max-width:580px;margin:20px auto;background:white;padding:24px;border:1px solid #dfe8e8;border-radius:16px">
-            <p style="color:#08785f;font-weight:bold;margin:0">Contas Mensais</p>
-            {{(spaceName == null ? "" : $"<p>{WebUtility.HtmlEncode(spaceName)}</p>")}}
-            <h1 style="font-size:21px;margin:10px 0 18px">{{heading}}</h1>
-            <table style="width:100%;border-collapse:collapse" cellpadding="8">
-            <thead><tr style="text-align:left;background:#f3f7f7"><th>Despesa</th><th>Vencimento</th><th align="right">Valor</th></tr></thead><tbody>
-            """);
-        foreach (var item in sorted)
+        text.AppendLine().AppendLine($"{heading}: {total}").AppendLine(counts);
+        html.Append(MailLayout.Hero(heading, total, counts));
+        // Quem não consegue quitar tudo vê de imediato quanto precisa para as contas avulsas, sem a fatura.
+        var blocks = items.GroupBy(x => x.Purchases > 0).OrderBy(g => g.Key).ToList();
+        foreach (var block in blocks)
         {
-            var name = new string(item.Name.Where(c => !char.IsControl(c)).Take(180).ToArray());
-            var source = item.Archived ? " (arquivo antigo)" : "";
-            var status = item.Due < today ? "Vencida" : item.Due == today ? "Hoje" :
-                item.Due == today.AddDays(1) ? "Amanhã" : "Em breve";
-            var color = item.Due < today ? "#b33137" : item.Due == today ? "#8a5105" : "#08785f";
-            var amount = item.Amount.ToString("C2", Br);
-            text.AppendLine($"{status} · {item.Due:dd/MM/yyyy} · {name}{source} · {amount}");
-            html.Append($"""
-                <tr style="border-bottom:1px solid #e3e9ed">
-                <td style="overflow-wrap:anywhere">{WebUtility.HtmlEncode(name)}{source}</td>
-                <td><b style="color:{color}">{status}</b><br>{item.Due:dd/MM/yyyy}</td>
-                <td align="right">{WebUtility.HtmlEncode(amount)}</td></tr>
-                """);
+            var title = !block.Key ? "Contas avulsas" : block.Count() == 1 ? "Fatura de cartão" : "Faturas de cartão";
+            var subtotal = blocks.Count == 1 ? "" : Money(block.Sum(x => x.Amount));
+            text.AppendLine().AppendLine(subtotal == "" ? title : $"{title}: {subtotal}");
+            var rows = new StringBuilder();
+            foreach (var item in block.Where(shown.Contains).OrderBy(x => x.Due).ThenByDescending(x => x.Amount))
+            {
+                var name = new string(item.Name.Where(c => !char.IsControl(c)).Take(180).ToArray()) +
+                    (item.Archived ? " (arquivo antigo)" : "");
+                var (status, color) = Status(item.Due, today);
+                var detail = item.Purchases == 0 ? item.Code : item.Purchases == 1 ? "1 compra" : $"{item.Purchases} compras";
+                var amount = Money(item.Amount);
+                text.AppendLine($"- {name}: {amount} ({status}{(detail == "" ? "" : $" · {detail}")})");
+                rows.Append(MailLayout.Row(name, detail, amount, status, color));
+            }
+            html.Append(MailLayout.Section(title, subtotal, "#08785f", rows.ToString()));
         }
-        html.Append("</tbody></table>");
-        if (items.Count > MaxRows)
+        if (items.Count > shown.Count)
         {
-            const string limit = "Mostramos até 30 despesas. Consulte os demais vencimentos no aplicativo.";
-            text.AppendLine(limit);
-            html.Append($"<p>{limit}</p>");
+            var hidden = items.Count - shown.Count;
+            var rest = Money(items.Sum(x => x.Amount) - shown.Sum(x => x.Amount));
+            var limit = hidden == 1 ? $"Há mais 1 pagamento no aplicativo, de {rest}."
+                : $"Há mais {hidden} pagamentos no aplicativo, somando {rest}.";
+            text.AppendLine().AppendLine(limit);
+            html.Append($"<tr><td class=\"pad\" style=\"padding:14px 28px 0;{MailLayout.Font};font-size:14px;line-height:20px;color:#526475\">{MailLayout.Encode(limit)}</td></tr>");
         }
+        html.Append(MailLayout.OpenApp);
         var footer = $"Posição de {today:dd/MM/yyyy}. Confira no aplicativo antes de pagar. " +
             "Para alterar ou desativar este resumo, abra Configurações, Avisos e Vencimentos por e-mail.";
-        text.AppendLine().AppendLine(footer);
-        html.Append($"<p style=\"font-size:13px;color:#526475;line-height:1.6\">{footer}</p></main></body></html>");
-        return new DueDigest("Contas Mensais · Resumo de vencimentos", text.ToString(), html.ToString());
+        text.AppendLine().AppendLine($"Abrir o aplicativo: {MailLayout.AppUrl}").AppendLine().AppendLine(footer);
+        const string subject = "Contas Mensais · Resumo de vencimentos";
+        return new DueDigest(subject, text.ToString(),
+            MailLayout.Page(subject, $"Neste resumo: {counts}.", spaceName, html.ToString(), footer));
+    }
+
+    private static string Money(decimal value) => value.ToString("C2", Br);
+
+    /// <returns>Vencimento em palavras e a cor. Somente atrasos e contas de hoje ganham destaque.</returns>
+    private static (string Text, string? Color) Status(DateOnly due, DateOnly today)
+    {
+        var date = due.ToString(due >= today || due.Year == today.Year ? "dd/MM" : "dd/MM/yyyy", CultureInfo.InvariantCulture);
+        return (due.DayNumber - today.DayNumber) switch
+        {
+            -1 => ($"Vencida há 1 dia, {date}", "#b33137"),
+            < 0 and var late => ($"Vencida há {-late} dias, {date}", "#b33137"),
+            0 => ("Vence hoje", "#8a5105"),
+            1 => ($"Vence amanhã, {date}", null),
+            var days => ($"Vence em {days} dias, {date}", null)
+        };
+    }
+
+    /// <summary>Compras do mesmo cartão e vencimento formam uma fatura, como na central de notificações.</summary>
+    private static async Task<List<Item>> Payments(AppDbContext db, Guid ownerId, DateOnly through,
+        DateOnly[]? dates, CancellationToken ct)
+    {
+        // O mês civil não limita o aviso. Uma pendência em janeiro pode vencer amanhã em dezembro.
+        var open = db.Set<Entry>().AsNoTracking()
+            .Where(e => e.OwnerId == ownerId && e.Kind == "despesa" && e.PaidDate == null &&
+                !e.Cancelled && e.DueDate <= through);
+        if (dates != null) open = open.Where(e => dates.Contains(e.DueDate));
+        var single = await open.Where(e => e.CardId == null)
+            .Select(e => new { e.Id, e.Description, e.DueDate, e.AmountCents }).ToListAsync(ct);
+        var codes = await db.Set<EntryPaymentCodes>().AsNoTracking()
+            .Where(c => c.OwnerId == ownerId && open.Any(e => e.Id == c.EntryId))
+            .Select(c => new { c.EntryId, Boleto = c.Boleto != null, Pix = c.Pix != null })
+            .ToDictionaryAsync(c => c.EntryId, c => c.Boleto && c.Pix ? "Boleto ou Pix" : c.Boleto ? "Boleto" : c.Pix ? "Pix" : "", ct);
+        var invoices = await open.Where(e => e.CardId != null).GroupBy(e => new { e.CardId, e.DueDate })
+            .Select(g => new { g.Key.CardId, g.Key.DueDate, Cents = g.Sum(e => e.AmountCents), Count = g.Count() })
+            .ToListAsync(ct);
+        var cards = invoices.Count == 0 ? [] : await db.Set<Card>().AsNoTracking().Where(c => c.OwnerId == ownerId)
+            .ToDictionaryAsync(c => c.Id, c => c.Name, ct);
+        return single.Select(e => new Item(e.Description, e.DueDate, e.AmountCents / 100m,
+                Code: codes.GetValueOrDefault(e.Id, "")))
+            .Concat(invoices.Select(i => new Item(cards.GetValueOrDefault(i.CardId!.Value, "Cartão"), i.DueDate,
+                i.Cents / 100m, Purchases: i.Count))).ToList();
     }
 
     // A tabela antiga não tem OwnerId. Só o titular explicitamente mapeado pode optar por incluí-la.
     // Formatos históricos aceitos: data civil/texto ISO, boolean/integer e valor numérico/texto.
-    private static async Task<List<Item>> LegacyItems(AppDbContext db, DateOnly today, DateOnly through,
+    private static async Task<List<Item>> LegacyItems(AppDbContext db, DateOnly through,
         CancellationToken ct, DateOnly[]? dates)
     {
         var sqlite = db.Database.IsSqlite();
@@ -96,12 +142,8 @@ internal sealed record DueDigest(string Subject, string Text, string Html)
             command.CommandText = $"""
                 SELECT "Nome", {date} AS due, "ValorParcela" FROM "Contas"
                 WHERE lower(CAST("Paga" AS text)) IN ('0','false') AND {date} <= @through {filter}
-                ORDER BY CASE WHEN {date} < @today THEN 1 ELSE 0 END,
-                    CASE WHEN {date} < @today THEN @through ELSE {date} END,
-                    {date} DESC, "Id"
-                LIMIT 31
                 """;
-            foreach (var (key, value) in new[] { ("today", today), ("through", through) }.Concat(selected))
+            foreach (var (key, value) in selected.Append(("through", through)))
             {
                 var p = command.CreateParameter();
                 p.ParameterName = key;

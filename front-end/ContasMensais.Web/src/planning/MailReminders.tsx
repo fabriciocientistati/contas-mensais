@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { BadgeCheck, Clock3, Eye, Mail, Plus, RefreshCw, ShieldCheck } from 'lucide-react'
+import { BadgeCheck, Clock3, Eye, Mail, Plus, RefreshCw, Send, ShieldCheck } from 'lucide-react'
 import { isAxiosError } from 'axios'
 import api from '../services/api'
 import { errorMessage, pad } from '../finance'
 import { Modal } from '../ui'
 import { notify } from '../utils/notify'
+import SendMail from './SendMail'
 import './MailReminders.css'
 
 type Delivery = {
@@ -179,6 +180,7 @@ export default function MailReminders({ readOnly }: { readOnly: boolean }) {
   const [editing, setEditing] = useState(false)
   const [preview, setPreview] = useState<string | null>()
   const [loadingPreview, setLoadingPreview] = useState(false)
+  const [sendingNow, setSendingNow] = useState(false)
   const [activity, setActivity] = useState<Activity>()
   const [refreshId, setRefreshId] = useState(0)
   const request = useRef<AbortController | null>(null)
@@ -312,6 +314,11 @@ export default function MailReminders({ readOnly }: { readOnly: boolean }) {
               <Eye /> {loadingPreview ? 'Preparando…' : 'Ver prévia'}
             </button>
           )}
+          {data && !demo && (
+            <button className="btn small" disabled={busy} onClick={() => setSendingNow(true)}>
+              <Send /> Enviar agora
+            </button>
+          )}
           <button
             className="icon-btn"
             aria-label="Atualizar status do e-mail"
@@ -326,6 +333,12 @@ export default function MailReminders({ readOnly }: { readOnly: boolean }) {
           </button>
         </div>
       </div>
+      {sendingNow && (
+        <SendMail kind="resumo" title="Enviar resumo agora" onClose={() => setSendingNow(false)}>
+          O e-mail leva a situação deste momento: as contas vencidas e as que vencem nos próximos dias. O
+          envio diário continua no horário normal.
+        </SendMail>
+      )}
       {data && preview !== undefined && (
         <Modal
           title="Prévia do e-mail"

@@ -185,7 +185,7 @@ public sealed class GmailEmailSender(HttpClient http, IConfiguration config) : I
         var mime = string.Join("\r\n",
             $"Date: {date}",
             $"Message-ID: <{messageId}@{host}>",
-            $"From: {_email.Remetente}",
+            $"From: Contas Mensais <{_email.Remetente}>",
             $"To: {to}",
             $"Subject: {EncodeSubject(subject)}",
             "MIME-Version: 1.0",
