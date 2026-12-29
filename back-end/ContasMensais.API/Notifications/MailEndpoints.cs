@@ -27,6 +27,7 @@ internal static class MailEndpoints
         mail.MapPost("/diagnostico", Diagnose).RequireAuthorization(AccessPolicies.ManageUsers)
             .RequireRateLimiting("credentials");
         MailRecipientEndpoints.Map(mail);
+        MailOnDemand.Map(group);
     }
 
     // Um editor do espaço familiar não pode consultar nem alterar a entrega do titular.
@@ -192,12 +193,13 @@ internal static class MailEndpoints
         const string notice = "O código vale por 10 minutos. Se não foi você, ignore esta mensagem.";
         return sender.SendAsync(email, "Confirme seu e-mail no Contas Mensais",
             $"Seu código de confirmação é {code}.\n\n{notice}",
-            $"""
-             <html lang="pt-BR"><body style="font-family:Arial,sans-serif;color:#183631">
-             <h2>Contas Mensais</h2><p>Use este código em Configurações, Avisos, para confirmar seu e-mail.</p>
-             <p style="font-size:28px;letter-spacing:4px;color:#08785f"><strong>{code}</strong></p>
-             <p>{notice}</p></body></html>
-             """, Guid.NewGuid().ToString("N"), ct);
+            MailLayout.Page("Confirme seu e-mail", "Use o código para confirmar seu e-mail.", null, $"""
+                <tr><td class="pad" style="padding:0 28px 26px;{MailLayout.Font};font-size:15px;line-height:22px;color:#172936">
+                <div style="font-size:20px;line-height:28px;font-weight:700">Confirme seu e-mail</div>
+                <div style="padding:6px 0 18px">Use este código em Configurações, Avisos, para confirmar seu e-mail.</div>
+                <table {MailLayout.Table}><tr><td align="center" bgcolor="#eaf6f1" style="padding:18px;border-radius:12px;{MailLayout.Font};font-size:32px;line-height:40px;font-weight:700;letter-spacing:6px;color:#08785f">{code}</td></tr></table>
+                </td></tr>
+                """, notice), Guid.NewGuid().ToString("N"), ct);
     }
 
     private static async Task<IResult> Diagnose(HttpContext ctx, IGmailSender sender, CancellationToken ct)

@@ -27,12 +27,13 @@ public static class FinanceAccess
             var db = ctx.RequestServices.GetRequiredService<AppDbContext>();
             var access = await Family.Accessible(db, actor)
                 .SingleOrDefaultAsync(s => s.Id == owner, ctx.RequestAborted);
-            // O leitor só modifica a própria caixa de notificações. A prévia não grava.
+            // O leitor só modifica a própria caixa de notificações e recebe por e-mail o que já pode ver.
             var path = ctx.Request.Path;
             var read = HttpMethods.IsGet(ctx.Request.Method) ||
                 (HttpMethods.IsPost(ctx.Request.Method) && (path == "/importacao/previa" || path == "/notificacoes/lidas")) ||
                 (HttpMethods.IsPut(ctx.Request.Method) && path == "/notificacoes/preferencias") ||
-                path.StartsWithSegments("/avisos-email/destinatarios");
+                path.StartsWithSegments("/avisos-email/destinatarios") ||
+                path.StartsWithSegments(Notifications.MailOnDemand.Path);
             if (access is null || access.Role == "leitor" && !read)
                 return Results.Forbid();
             zone = access.TimeZone;

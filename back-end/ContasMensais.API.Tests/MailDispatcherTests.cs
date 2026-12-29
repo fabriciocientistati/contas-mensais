@@ -3,6 +3,7 @@ using ContasMensais.API.Finance;
 using ContasMensais.API.Jobs;
 using ContasMensais.API.Models;
 using ContasMensais.API.Notifications;
+using ContasMensais.API.Planning;
 using ContasMensais.API.Services;
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
@@ -222,6 +223,74 @@ public sealed class MailDispatcherTests
         clock.Now = clock.Now.AddHours(11);
         await Run(api);
         Assert.Equal(4, sender.Messages.Count);
+    }
+
+    [Fact]
+    public async Task ResumoJuntaComprasDoCartaoEmUmaFaturaESomaTudoMesmoAlemDoLimite()
+    {
+        await using var api = new ApiPrivadaFactory();
+        await api.InicializarAsync();
+        using var scope = api.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Subscribe(db, Dono);
+        var wallet = new Wallet { OwnerId = Dono, Name = "Banco", Kind = "banco", OpeningDate = Today };
+        var card = new Card { OwnerId = Dono, WalletId = wallet.Id, Name = "Cartão <Azul>", ClosingDay = 1, DueDay = 10 };
+        db.AddRange(wallet, card);
+        await db.SaveChangesAsync();
+        for (var i = 0; i < 35; i++)
+        {
+            var purchase = new CardPurchase { OwnerId = Dono, CardId = card.Id, PurchaseDate = Today, ActorId = Dono };
+            var entry = Expense(Dono, $"compra avulsa {i}", i < 34 ? 1 : -3);
+            entry.CardId = card.Id;
+            entry.PurchaseId = purchase.Id;
+            entry.Installment = 1;
+            db.AddRange(purchase, entry);
+        }
+        var site = Expense(Dono, "loja.com");
+        db.AddRange(site, new EntryPaymentCodes { OwnerId = Dono, EntryId = site.Id, Boleto = "00190500954014481606906809350314337370000000100" });
+        await db.SaveChangesAsync();
+        var digest = await DueDigest.Build(db, Dono, Today, Today.AddDays(1), false, default, spaceName: "Casa <1>");
+        Assert.NotNull(digest);
+        Assert.DoesNotContain("compra avulsa", digest.Text + digest.Html);
+        Assert.Contains("(Vence amanhã, 01/01 · 34 compras)", digest.Text);
+        Assert.Contains("430,78", digest.Text);
+        Assert.Contains("456,12", digest.Text); // 36 lançamentos de 12,67
+        Assert.Contains("1 vencida · 1 vence hoje · 1 a vencer", digest.Text);
+        Assert.Contains("(Vencida há 3 dias, 28/12 · 1 compra)", digest.Text);
+        var plain = digest.Text.Replace('\u00a0', ' ');
+        Assert.Contains("Contas avulsas: R$ 12,67", plain);
+        Assert.Contains("Faturas de cartão: R$ 443,45", plain); // 35 compras de 12,67
+        Assert.True(plain.IndexOf("Contas avulsas:") < plain.IndexOf("Faturas de cartão:"));
+        Assert.Contains("&lt;Azul&gt;", digest.Html);
+        Assert.Contains("Casa &lt;1&gt;", digest.Html);
+        Assert.DoesNotContain("loja.com", digest.Html);
+        Assert.Contains("(Vence hoje · Boleto)", digest.Text);
+        Assert.DoesNotContain("00190500954", digest.Text + digest.Html);
+
+        for (var i = 0; i < 30; i++) db.Add(Expense(Dono, $"conta {i}"));
+        await db.SaveChangesAsync();
+        var full = await DueDigest.Build(db, Dono, Today, Today.AddDays(1), false, default);
+        Assert.Contains("836,22", full!.Text); // 66 lançamentos de 12,67
+        Assert.Contains("Há mais 3 pagamentos no aplicativo, somando", full.Text);
+    }
+    [Fact]
+    public async Task ContasIdenticasContamSeparadamenteERespeitamOLimite()
+    {
+        await using var api = new ApiPrivadaFactory();
+        await api.InicializarAsync();
+        using var scope = api.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Subscribe(db, Dono);
+        db.AddRange(Expense(Dono, "passagem"), Expense(Dono, "passagem"));
+        await db.SaveChangesAsync();
+        var two = await DueDigest.Build(db, Dono, Today, Today, false, default);
+        Assert.Equal(2, two!.Text.Split("- passagem:").Length - 1);
+        Assert.DoesNotContain("Há mais", two.Text);
+        for (var i = 0; i < 30; i++) db.Add(Expense(Dono, "passagem"));
+        await db.SaveChangesAsync();
+        var many = await DueDigest.Build(db, Dono, Today, Today, false, default);
+        Assert.Equal(30, many!.Text.Split("- passagem:").Length - 1);
+        Assert.Contains("Há mais 2 pagamentos no aplicativo", many.Text);
     }
 
     [Fact]

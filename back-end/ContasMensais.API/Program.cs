@@ -45,6 +45,7 @@ builder.Services.AddHttpClient<IGmailSender, GmailEmailSender>(client =>
     })
     .RemoveAllLoggers();
 builder.Services.AddScoped<MailDispatcher>();
+builder.Services.AddSingleton<MailGate>();
 if (!testing && PushDevice.Configured(config))
 {
     builder.Services.AddHttpClient("due-push", client => client.Timeout = TimeSpan.FromSeconds(12))
