@@ -27,7 +27,7 @@ internal sealed record DueDigest(string Subject, string Text, string Html)
         // No limite de linhas entram as faturas, os próximos vencimentos e, por fim, os atrasos mais recentes.
         var shown = items.OrderBy(x => x.Purchases == 0).ThenBy(x => x.Due < today)
             .ThenBy(x => x.Due < today ? -x.Due.DayNumber : x.Due.DayNumber)
-            .ThenByDescending(x => x.Amount).Take(MaxRows).ToHashSet();
+            .ThenByDescending(x => x.Amount).Take(MaxRows).ToHashSet<Item>(ReferenceEqualityComparer.Instance);
         var total = Money(items.Sum(x => x.Amount));
         var overdue = items.Count(x => x.Due < today);
         var dueToday = items.Count(x => x.Due == today);

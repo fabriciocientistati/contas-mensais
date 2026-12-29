@@ -274,6 +274,26 @@ public sealed class MailDispatcherTests
         Assert.Contains("Há mais 3 pagamentos no aplicativo, somando", full.Text);
     }
     [Fact]
+    public async Task ContasIdenticasContamSeparadamenteERespeitamOLimite()
+    {
+        await using var api = new ApiPrivadaFactory();
+        await api.InicializarAsync();
+        using var scope = api.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Subscribe(db, Dono);
+        db.AddRange(Expense(Dono, "passagem"), Expense(Dono, "passagem"));
+        await db.SaveChangesAsync();
+        var two = await DueDigest.Build(db, Dono, Today, Today, false, default);
+        Assert.Equal(2, two!.Text.Split("- passagem:").Length - 1);
+        Assert.DoesNotContain("Há mais", two.Text);
+        for (var i = 0; i < 30; i++) db.Add(Expense(Dono, "passagem"));
+        await db.SaveChangesAsync();
+        var many = await DueDigest.Build(db, Dono, Today, Today, false, default);
+        Assert.Equal(30, many!.Text.Split("- passagem:").Length - 1);
+        Assert.Contains("Há mais 2 pagamentos no aplicativo", many.Text);
+    }
+
+    [Fact]
     public async Task ArquivoAntigoComDataEValorTextoEPagaInteiraContinuaRestrito()
     {
         await using var api = new ApiPrivadaFactory();
