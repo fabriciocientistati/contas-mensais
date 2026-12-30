@@ -28,7 +28,7 @@ public static class Schema
         var design = db.GetService<IDesignTimeModel>().Model;
         var model = design.GetRelationalModel();
         string script;
-        if (action is "new" or "upgrade" or "email" or "casa" or "categorias" or "pagamento" or "responsaveis" or "avisos" or "destinatarios" or "comprovantes" or "alertas" or "metas")
+        if (action is "new" or "upgrade" or "email" or "casa" or "categorias" or "pagamento" or "responsaveis" or "avisos" or "destinatarios" or "comprovantes" or "alertas" or "metas" or "principal")
         {
             bool SelectTable(string name) => action switch
             {
@@ -41,6 +41,7 @@ public static class Schema
                 "comprovantes" => name == EntryReceipt.Table,
                 "alertas" => name == AlertDelivery.Table,
                 "metas" => name == GoalAccount.Table,
+                "principal" => name == MainWallet.Table,
                 "casa" => provider == "sqlite" || HouseholdTable(name),
                 _ => !Legacy(name)
             };
@@ -78,7 +79,7 @@ public static class Schema
                     $"ALTER TABLE {archived} RENAME TO {normal};";
             }));
         }
-        else throw new ArgumentException("Ação esperada: new, upgrade, email, casa, categorias, pagamento, responsaveis, avisos, destinatarios, comprovantes, alertas, metas, archive ou resume.");
+        else throw new ArgumentException("Ação esperada: new, upgrade, email, casa, categorias, pagamento, responsaveis, avisos, destinatarios, comprovantes, alertas, metas, principal, archive ou resume.");
         var setup = provider == "sqlite" && action == "casa" ? "PRAGMA foreign_keys = ON;\n" : "";
         return $"{setup}BEGIN;\n{script}\nCOMMIT;";
     }
@@ -129,7 +130,7 @@ public static class Schema
         {
             if (table.Name == "FinancialSpaces") result.Add(PersonalSpaces);
             if (HouseholdTable(table.Name) || table.Name is EntryPaymentCodes.Table or EntryResponsibility.Table or EntryReceipt.Table
-                or DueSchedule.Table or PushDevice.Table or PushDelivery.Table or MailRecipient.Table or AlertDelivery.Table or GoalAccount.Table) continue;
+                or DueSchedule.Table or PushDevice.Table or PushDelivery.Table or MailRecipient.Table or AlertDelivery.Table or GoalAccount.Table or MainWallet.Table) continue;
             var columns = string.Join(", ", table.Columns.Where(c => table.Name != MailModel.Deliveries || c.Name != "ChannelKey")
                 .Select(c => $"\"{c.Name}\""));
             result.Add($"INSERT INTO main.\"{table.Name}\" ({columns}) " +

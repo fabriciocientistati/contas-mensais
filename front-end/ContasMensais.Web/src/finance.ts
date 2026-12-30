@@ -3,7 +3,7 @@ import axios from 'axios'
 export type Wallet = {
   id: string
   name: string
-  kind: 'banco' | 'carteira' | 'reserva'
+  kind: 'banco' | 'carteira' | 'reserva' | 'investimento'
   openingDate: string
   openingCents: number
   balanceCents: number
@@ -56,6 +56,7 @@ export type Summary = {
   overdueCents: number
   overdueCount: number
   wallets: Wallet[]
+  mainWalletId?: string | null
   categories: Category[]
   byCategory: { categoryId: string | null; amountCents: number }[]
   annual: { month: number; incomeCents: number; expenseCents: number }[]
@@ -63,6 +64,11 @@ export type Summary = {
   upcoming: Entry[]
   future: { year: number; month: number; amountCents: number }[]
 }
+/** Reserva e investimento guardam dinheiro. As demais pagam as contas do mês. */
+export const isSaved = (wallet: Wallet) => wallet.kind === 'reserva' || wallet.kind === 'investimento'
+export const mainWallet = (s: Summary) => s.wallets.find((w) => w.id === s.mainWalletId)
+/** Conta sugerida em novos lançamentos. Prefere a principal e evita o dinheiro guardado. */
+export const defaultWallet = (s: Summary) => mainWallet(s) ?? s.wallets.find((w) => !isSaved(w)) ?? s.wallets[0]
 export type ViewProps = {
   summary: Summary
   year: number

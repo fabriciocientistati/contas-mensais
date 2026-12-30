@@ -130,6 +130,8 @@ public static partial class FinanceModule
         wallets.HasIndex(w => new { w.OwnerId, w.Name }).IsUnique();
         wallets.Property(w => w.Version).IsConcurrencyToken();
 
+        MainWallet.Configure(model);
+
         var categories = Owned<Category>("Categories");
         categories.HasAlternateKey(c => new { c.OwnerId, c.Id });
         categories.HasIndex(c => new { c.OwnerId, c.Name }).IsUnique();

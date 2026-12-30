@@ -1,7 +1,7 @@
 import { merchantDisplay } from '../merchantDisplay'
 import { useEffect, useState, type FormEvent } from 'react'
 import { ChevronDown, CreditCard, Ellipsis, Mail, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react'
-import { brl, dateLabel, errorMessage, moneyText, moneyToCents, months, type ViewProps } from '../finance'
+import { brl, dateLabel, defaultWallet, errorMessage, moneyText, moneyToCents, months, type ViewProps } from '../finance'
 import api from '../services/api'
 import { Loading, Modal } from '../ui'
 import EditPurchase from './EditPurchase'
@@ -615,7 +615,7 @@ export default function Cards({
                   </label>
                   <label className="field span2">
                     Conta padrão para pagamento
-                    <select name="wallet" defaultValue={editing?.walletId} required>
+                    <select name="wallet" defaultValue={editing?.walletId ?? defaultWallet(summary)?.id} required>
                       {wallets}
                     </select>
                   </label>

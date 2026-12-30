@@ -182,7 +182,7 @@ function Answer({
         </tbody>
       </table>
       {reserveCents > 0 && (
-        <p className="muted">O menor saldo inclui os {brl(reserveCents)} que estão na reserva hoje.</p>
+        <p className="muted">O menor saldo inclui os {brl(reserveCents)} guardados hoje em reserva, investimentos e metas.</p>
       )}
       {withoutIncome.length > 0 && (
         <p className="notice">

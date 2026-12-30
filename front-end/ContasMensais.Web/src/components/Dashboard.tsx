@@ -11,9 +11,9 @@ import {
   CircleHelp,
   TrendingUp,
 } from 'lucide-react'
-import { brl, months, ym, type Budget, type Entry, type ViewProps } from '../finance'
+import { brl, mainWallet, months, ym, type Budget, type Entry, type ViewProps } from '../finance'
 import GraficoTotais from './GraficoTotais'
-import DailyForecast from './DailyForecast'
+import DailyForecast, { ForecastDialog } from './DailyForecast'
 import ExpectedIncome from './ExpectedIncome'
 import PaymentAgenda from './PaymentAgenda'
 import { IncreaseAlert } from '../planning/RecurringCharges'
@@ -28,6 +28,7 @@ type Props = ViewProps & {
   budgets: Budget[]
   changeMonth: (m: number) => void
   planning: () => void
+  accounts?: () => void
   inspect: (e: Entry, quick?: boolean) => void
   newWallet: () => void
 }
@@ -66,9 +67,13 @@ function Metrics({
   readOnly,
   offline,
   inspect,
-}: ViewProps & Pick<Props, 'offline' | 'inspect'>) {
+  accounts,
+}: ViewProps & Pick<Props, 'offline' | 'inspect' | 'accounts'>) {
+  const main = mainWallet(s)
+  const allAccounts = !!main && s.wallets.length > 1
   const [incomeOpen, setIncomeOpen] = useState(false)
   const [hidden, setHidden] = useState(false)
+  const [leftOpen, setLeftOpen] = useState(false)
   const [help, setHelp] = useState(false)
   const past = ym(year, month) < s.today.slice(0, 7)
   const ahead = ym(year, month) > s.today.slice(0, 7)
@@ -97,14 +102,20 @@ function Metrics({
             {hidden ? <EyeOff /> : <Eye />}
           </button>
         </div>
-        <strong>{value(s.balanceCents)}</strong>
+        <strong>{value(main?.balanceCents ?? s.balanceCents)}</strong>
         <span>
           {!s.wallets.length
             ? 'Sem contas financeiras'
-            : 'Em ' +
-              s.wallets.length +
-              (s.wallets.length === 1 ? ' conta financeira' : ' contas financeiras')}
+            : main
+              ? main.name + (allAccounts ? ' · conta principal' : '')
+              : 'Soma de ' + s.wallets.length + (s.wallets.length === 1 ? ' conta' : ' contas')}
         </span>
+        {!main && s.wallets.length > 1 && !readOnly && accounts && (
+          <button type="button" className="forecast-low" onClick={accounts}>
+            <span>Escolher conta principal</span>
+            <ChevronRight aria-hidden="true" />
+          </button>
+        )}
       </section>
       <section className="panel metric income">
         <div className="metric-title">
@@ -135,6 +146,12 @@ function Metrics({
         <span>
           Despesas pagas <b>{value(s.paidCents)}</b>
         </span>
+        {s.forecast?.days.some((day) => day.expenseCents > 0) && (
+          <button type="button" className="forecast-low" aria-haspopup="dialog" onClick={() => setLeftOpen(true)}>
+            <span>Ver quanto sobra</span>
+            <ChevronRight aria-hidden="true" />
+          </button>
+        )}
       </section>
       <section className="panel metric forecast">
         <div className="metric-title">
@@ -154,11 +171,14 @@ function Metrics({
         <span>
           {past ? 'Fechamento em ' : 'Até '}
           {lastDay}
+          {allAccounts && ' · todas as contas'}
         </span>
         <DailyForecast
           forecast={s.forecast}
           today={s.today}
           hidden={hidden}
+          allAccounts={allAccounts}
+          received={expected > 0}
           addIncome={readOnly ? undefined : openIncome}
         />
       </section>
@@ -172,12 +192,23 @@ function Metrics({
           onClose={() => setIncomeOpen(false)}
         />
       )}
+      {leftOpen && s.forecast && (
+        <ForecastDialog
+          forecast={s.forecast}
+          {...{ today: s.today, hidden, allAccounts }}
+          received={expected > 0}
+          addIncome={readOnly ? undefined : openIncome}
+          onClose={() => setLeftOpen(false)}
+        />
+      )}
       {help && (
         <Modal title="Como ler os indicadores" onClose={() => setHelp(false)}>
           <div className="prose">
             <p>
-              <b>Saldo atual</b> soma os saldos iniciais, recebimentos e pagamentos até hoje. Transferências
-              entre suas próprias contas se compensam.
+              <b>Saldo atual</b>{' '}
+              {main
+                ? 'é o dinheiro que está hoje na conta principal, ' + main.name + '. Reserva, investimentos e outras contas ficam em Contas financeiras.'
+                : 'soma o dinheiro que está hoje em todas as contas. Escolha uma conta principal em Contas financeiras para ver somente ela.'}
             </p>
             <p>
               <b>Recebidas e pagas</b> usam a data em que o dinheiro entrou ou saiu no mês selecionado, com
@@ -192,13 +223,13 @@ function Metrics({
               depois. Cada parcela conta em um mês.
             </p>
             <p>
-              <b>Saldo previsto</b> soma ao saldo de hoje os recebimentos em aberto e desconta as despesas
-              pendentes até o fim do período, incluindo atrasos. Em meses passados, mostramos o saldo efetivo
+              <b>Saldo previsto</b> parte do total de todas as contas, soma os recebimentos em aberto e desconta
+              as despesas pendentes até o fim do período, incluindo atrasos. Em meses passados, mostramos o saldo efetivo
               no último dia.
             </p>
             <p>
-              <b>Menor saldo</b> é o ponto mais baixo até o fim do período, considerando cada conta no dia do
-              vencimento. Toque nele para ver o saldo dia a dia.
+              <b>Menor saldo</b> é o do dia mais apertado do período. Desconta só as contas que vencem até esse dia.
+              Para descontar todas, toque em <b>Ver quanto sobra</b>, no cartão A pagar.
             </p>
           </div>
         </Modal>

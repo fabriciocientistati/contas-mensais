@@ -35,29 +35,59 @@
 }
 .forecast-low.negative,
 .forecast-low.negative b,
-.forecast-summary .negative dd,
+.forecast-math dd.negative,
 .forecast-days td.negative {
   color: var(--red);
 }
-.forecast-summary {
+.forecast-math {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin: 0 0 14px;
+  gap: 12px;
+  margin-bottom: 14px;
 }
-.forecast-summary > div {
-  padding: 12px 14px;
-  border-radius: 11px;
+.forecast-math > section {
+  padding: 14px 16px;
+  border-radius: 13px;
   background: var(--soft);
 }
-.forecast-summary dt {
-  color: var(--muted);
-  font-size: 0.78rem;
+.forecast-math h3,
+.forecast-title {
+  margin: 0 0 8px;
+  font-size: 0.9rem;
 }
-.forecast-summary dd {
-  margin: 4px 0 0;
-  font-weight: 650;
+.forecast-title {
+  margin-top: 20px;
+}
+.forecast-math dl {
+  margin: 0;
+  font-size: 0.85rem;
+}
+.forecast-math dl > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+}
+.forecast-math dt {
+  color: var(--muted);
+}
+.forecast-math dd {
+  margin: 0;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+.forecast-math .result {
+  margin-top: 4px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+  font-weight: 650;
+}
+.forecast-math .result dt {
+  color: var(--ink);
+}
+.forecast-math p {
+  margin: 8px 0 0;
+  font-size: 0.8rem;
 }
 .forecast-days {
   width: 100%;

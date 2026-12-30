@@ -18,6 +18,8 @@ Para os avisos de limite, aumento e saldo negativo, gere o incremento com
 avisado. Também é obrigatório antes de publicar a API.
 Para ligar metas a contas, gere o incremento com `dotnet <DLL da API> --schema postgresql metas`. Ele cria
 somente `GoalAccounts` e também é obrigatório antes de publicar a API.
+Para a conta principal, gere o incremento com `dotnet <DLL da API> --schema postgresql principal`. Ele cria
+somente `MainWallets` e também é obrigatório antes de publicar a API.
 Valide o incremento em uma cópia antes de publicar a API.
 
 ## Como compartilhar

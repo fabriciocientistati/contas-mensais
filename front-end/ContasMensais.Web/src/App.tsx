@@ -391,6 +391,7 @@ function Workspace({ profile, setProfile, end, logout, offline }: WorkspaceProps
                       else change(year, m)
                     }}
                     planning={() => goOnline(2)}
+                    accounts={() => goOnline(3)}
                     inspect={inspect}
                     newWallet={wallet}
                   />

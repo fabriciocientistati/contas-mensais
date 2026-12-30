@@ -1,4 +1,4 @@
-import { brl, dateLabel, months, type Wallet } from '../finance'
+import { brl, dateLabel, isSaved, months, type Wallet } from '../finance'
 
 export type PurchaseResult = {
   firstDate: string
@@ -27,10 +27,10 @@ export type PurchaseResult = {
 }
 export type Verdict = { tone: 'ok' | 'warn' | 'bad'; title: string; reasons: string[] }
 
-/** Dinheiro guardado: contas do tipo reserva e as que acompanham uma meta. */
+/** Dinheiro guardado: reserva, investimentos e as contas que acompanham uma meta. */
 export function reserveTotal(wallets: Wallet[], goals: { walletId?: string | null }[]) {
   return wallets
-    .filter((w) => w.kind === 'reserva' || goals.some((g) => g.walletId === w.id))
+    .filter((w) => isSaved(w) || goals.some((g) => g.walletId === w.id))
     .reduce((total, w) => total + Math.max(0, w.balanceCents), 0)
 }
 
