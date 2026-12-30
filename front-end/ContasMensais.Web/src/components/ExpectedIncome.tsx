@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react'
 import {
   brl,
   dateLabel,
+  defaultWallet,
   errorMessage,
   incomeCategory,
   moneyToCents,
@@ -144,7 +145,7 @@ export default function ExpectedIncome({
             {s.wallets.length > 1 ? (
               <label className="field span2">
                 Conta que recebe
-                <select name="wallet" defaultValue={s.wallets[0].id}>
+                <select name="wallet" defaultValue={defaultWallet(s)?.id}>
                   {s.wallets.map((w) => (
                     <option key={w.id} value={w.id}>
                       {w.name}
@@ -153,7 +154,7 @@ export default function ExpectedIncome({
                 </select>
               </label>
             ) : (
-              <input type="hidden" name="wallet" value={s.wallets[0]?.id ?? ''} />
+              <input type="hidden" name="wallet" value={defaultWallet(s)?.id ?? ''} />
             )}
             <label className="check span2">
               <input

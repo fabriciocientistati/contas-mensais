@@ -214,6 +214,7 @@ public static partial class FinanceModule
                 - transfers.Where(t => t.FromWalletId == w.Id).Sum(t => t.AmountCents)
         }).ToListAsync();
         var balanceCents = wallets.Sum(w => w.BalanceCents);
+        var mainWalletId = await MainWallet.Find(db, owner, wallets.Select(w => (w.Id, w.Kind)), ctx.RequestAborted);
 
         // Composição do mês por data de caixa efetiva. Um estorno é a inversão da mesma classe.
         var realized = await cash.Where(m => m.Date >= start && m.Date < end)
@@ -294,7 +295,7 @@ public static partial class FinanceModule
             paidCents = -realized.GetValueOrDefault("despesa"),
             receivableCents = income?.ThisMonth ?? 0L, payableCents = expense?.ThisMonth ?? 0L,
             overdue, overdueCents = overdueTotals?.Amount ?? 0L, overdueCount = overdueTotals?.Count ?? 0,
-            wallets, categories, byCategory, annual, upcoming, future, forecast, spendingAverage
+            wallets, mainWalletId, categories, byCategory, annual, upcoming, future, forecast, spendingAverage
         });
     }
 }

@@ -138,7 +138,7 @@ public static partial class FinanceModule
     }
 
     private sealed record WalletInput(string Name, string Kind, long OpeningCents, DateOnly OpeningDate,
-        int? Version = null, Guid? RequestId = null);
+        int? Version = null, Guid? RequestId = null, bool Main = false);
     private sealed record CategoryInput(string Name, string Color, int? Version = null, Guid? RequestId = null);
     private sealed record TransferInput(Guid FromWalletId, Guid ToWalletId, long AmountCents, DateOnly Date, Guid RequestId);
 
@@ -147,7 +147,7 @@ public static partial class FinanceModule
         {
             var owner = FinanceAccess.Owner(ctx);
             if (string.IsNullOrWhiteSpace(data.Name) || data.Name.Length > 80 ||
-                data.Kind is not ("banco" or "carteira" or "reserva") ||
+                data.Kind is not ("banco" or "carteira" or "reserva" or "investimento") ||
                 data.OpeningCents is < -MaximumCents or > MaximumCents ||
                 data.OpeningDate.Year < 1900 || data.OpeningDate > Today(ctx))
                 return Invalid("Confira o nome, o tipo, o saldo e a data de abertura da conta financeira.");
@@ -170,6 +170,7 @@ public static partial class FinanceModule
             item.Kind = data.Kind;
             item.OpeningCents = data.OpeningCents;
             item.OpeningDate = data.OpeningDate;
+            await MainWallet.Choose(db, item, data.Main);
             return id is null ? Results.Created($"/carteiras/{item.Id}", item) : Results.Ok(item);
         });
 

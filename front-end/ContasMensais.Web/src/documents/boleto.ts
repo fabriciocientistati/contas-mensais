@@ -87,6 +87,19 @@ export function parseBoleto(input: string): BoletoDetails | undefined {
   )
 }
 
+/** Tipo de conta informado no próprio código de arrecadação. O boleto bancário não traz essa informação. */
+export function boletoKind(boleto: BoletoDetails | undefined) {
+  if (!boleto || boleto.dueFactor !== undefined) return ''
+  const kinds: Record<string, string> = {
+    '1': 'Prefeitura',
+    '2': 'Água e esgoto',
+    '3': 'Energia elétrica',
+    '4': 'Telefone e internet',
+    '7': 'Multa de trânsito',
+  }
+  return kinds[boleto.barcode[1]] ?? ''
+}
+
 export function findBoleto(text: string): BoletoDetails | undefined {
   // Preserva as quebras de linha entre campos impressos e evita cortar um número maior.
   const formatted =
